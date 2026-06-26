@@ -42,6 +42,8 @@ async def auth_verify_otp(body: OTPVerify, db: AsyncSession = Depends(get_db)):
             longitude=body.longitude,
             district=body.district,
             registration_code=body.registration_code,
+            national_id=body.national_id,
+            profile_picture=body.profile_picture,
         )
         return TokenResponse(**result)
     except ValueError as e:

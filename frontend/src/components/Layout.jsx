@@ -40,7 +40,8 @@ export default function Layout() {
         <div className="nav-right">
           <Link to="/">{t('map')}</Link>
           {role === 'citizen' && <Link to="/report">{t('report_outage')}</Link>}
-          {role === 'citizen' && <Link to="/leaderboard">{t('leaderboard')}</Link>}
+          <Link to="/schedules">{t('reg_schedules')}</Link>
+          {role === 'admin' && <Link to="/leaderboard">{t('leaderboard')}</Link>}
           <Link to="/profile">{t('profile')}</Link>
           {(role === 'technician' || role === 'admin') && (
             <Link to="/technician">{t('technician_dashboard')}</Link>

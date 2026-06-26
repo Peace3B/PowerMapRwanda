@@ -12,13 +12,15 @@ class OTPRequest(BaseModel):
 
 class OTPVerify(BaseModel):
     phone: str
-    otp: str
+    otp: str | None = None
     display_name: str | None = None
     role: str | None = None
     latitude: float | None = None
     longitude: float | None = None
     district: str | None = None
     registration_code: str | None = None
+    national_id: str | None = None
+    profile_picture: str | None = None
 
 
 class PhoneCheckResponse(BaseModel):
@@ -138,6 +140,8 @@ class UserProfileResponse(BaseModel):
     id: UUID
     display_name: str | None
     role: str
+    national_id: str | None = None
+    profile_picture: str | None = None
     district: str | None = None
     sector_name: str | None = None
     home_latitude: float | None = None
@@ -146,6 +150,52 @@ class UserProfileResponse(BaseModel):
     streak_days: int
     badges: list[str]
     language: str
+
+
+class ProfileUpdate(BaseModel):
+    display_name: str | None = None
+    national_id: str | None = None
+    profile_picture: str | None = None
+
+
+# REG Schedules
+class ScheduleCreate(BaseModel):
+    title: str
+    description: str | None = None
+    reason_category: str | None = "Maintenance"
+    scheduled_start: datetime
+    scheduled_end: datetime
+    affected_districts: list[str] = Field(default_factory=list)
+    affected_sectors: list[str] = Field(default_factory=list)
+
+
+class ScheduleResponse(BaseModel):
+    id: int
+    title: str | None
+    description: str | None
+    reason_category: str | None
+    scheduled_start: datetime
+    scheduled_end: datetime
+    affected_districts: list[str] | None
+    affected_sectors: list[str] | None
+    is_stale: bool
+    timeframe: str
+
+
+class ComplaintStatusUpdate(BaseModel):
+    status: str
+
+
+# Citizen complaints (technician view)
+class ComplaintResponse(BaseModel):
+    id: UUID
+    latitude: float
+    longitude: float
+    sector_name: str | None
+    district: str | None
+    description: str | None
+    status: str
+    reported_at: datetime
 
 
 # Analytics (technician dashboard)

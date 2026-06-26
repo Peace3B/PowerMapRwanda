@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.entities import Sector
 from app.services.geo_utils import haversine_km
-from app.services.ml_service import predict_risk
+from app.services.ml_service import predict_risk_severity
 
 async def _nearest_station_km(db: AsyncSession, lat: float, lon: float) -> float:
     result = await db.execute(text("SELECT latitude, longitude FROM reg_stations"))
@@ -109,22 +109,58 @@ async def compute_sector_features(db: AsyncSession, sector_id: int) -> dict:
     }
 
 
+def _tier_from_severity(severity: float, low_cut: float, high_cut: float) -> str:
+    """Map a continuous severity to low/medium/high using relative cut points."""
+    if severity >= high_cut:
+        return "high"
+    if severity >= low_cut:
+        return "medium"
+    return "low"
+
+
 async def refresh_all_sector_risks(db: AsyncSession) -> int:
+    from app.services.ml_service import models_loaded
+
     sector_ids = [row[0] for row in (await db.execute(select(Sector.id))).fetchall()]
     now = datetime.now(timezone.utc)
     valid_until = now + timedelta(hours=6)
-    count = 0
 
+    # Pass 1: compute features + a continuous severity for every sector.
+    computed: list[dict] = []
     for sid in sector_ids:
         features = await compute_sector_features(db, sid)
         if not features:
             continue
         sector_row = await db.execute(text("SELECT district FROM sectors WHERE id = :sid"), {"sid": sid})
-        district_name = sector_row.fetchone()
-        district_name = district_name.district if district_name else "Gasabo"
-        from app.services.ml_service import models_loaded
-        _, risk_score, risk_label = predict_risk(features, district_name)
-        model_version = "xgboost_risk_v1" if models_loaded()["xgboost_risk"] else "heuristic_v1"
+        drow = sector_row.fetchone()
+        district_name = drow.district if drow else "Gasabo"
+        severity = predict_risk_severity(features, district_name)
+        computed.append({"sid": sid, "features": features, "severity": severity})
+
+    if not computed:
+        return 0
+
+    # Spread sectors across the three tiers by relative severity (terciles), so the
+    # map always shows a meaningful green/yellow/red distribution instead of one
+    # flat colour. Absolute high severity still pushes a sector to "high".
+    severities = sorted(c["severity"] for c in computed)
+    n = len(severities)
+    low_cut = severities[int(n / 3)]
+    high_cut = severities[int(2 * n / 3)]
+    # Guard against degenerate cuts when many sectors share the same severity.
+    if high_cut <= low_cut:
+        high_cut = low_cut + 1e-6
+
+    model_version = "xgboost_risk_v1" if models_loaded()["xgboost_risk"] else "heuristic_v1"
+
+    # Pass 2: persist each sector's tier + score.
+    for c in computed:
+        severity = c["severity"]
+        features = c["features"]
+        risk_label = _tier_from_severity(severity, low_cut, high_cut)
+        # Absolute override: a genuinely high heuristic signal is always high risk.
+        if severity >= 0.66:
+            risk_label = "high"
         await db.execute(
             text("""
                 INSERT INTO sector_risk_scores
@@ -134,12 +170,11 @@ async def refresh_all_sector_risks(db: AsyncSession) -> int:
                         :model, :features, :valid)
             """),
             {
-                "sid": sid, "level": risk_label, "score": risk_score,
+                "sid": c["sid"], "level": risk_label, "score": round(severity, 4),
                 "r1": features["report_count_1h"], "r6": features["report_count_6h"],
                 "model": model_version,
                 "features": json.dumps(features),
                 "valid": valid_until,
             },
         )
-        count += 1
-    return count
+    return len(computed)

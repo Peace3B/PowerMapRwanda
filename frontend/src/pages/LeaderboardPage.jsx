@@ -14,63 +14,58 @@ export default function LeaderboardPage() {
     engagement.districtLeaderboard().then((r) => setDistrictEntries(r.data)).catch(console.error);
   }, [district]);
 
+  const medal = (rank) => (rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : rank);
+
   return (
-    <div style={{ maxWidth: 600, margin: '20px auto', padding: 16 }}>
+    <div className="page">
       <div className="card">
-        <h2>{t('leaderboard')}</h2>
-        <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
-          <button className={tab === 'citizens' ? 'btn-primary' : 'btn-secondary'} onClick={() => setTab('citizens')}>
-            {t('citizens')}
-          </button>
-          <button className={tab === 'districts' ? 'btn-primary' : 'btn-secondary'} onClick={() => setTab('districts')}>
-            {t('districts')}
-          </button>
+        <h2>🏆 {t('leaderboard')}</h2>
+        <div className="tabs">
+          <button className={`tab ${tab === 'citizens' ? 'active' : ''}`} onClick={() => setTab('citizens')}>{t('citizens')}</button>
+          <button className={`tab ${tab === 'districts' ? 'active' : ''}`} onClick={() => setTab('districts')}>{t('districts')}</button>
         </div>
 
         {tab === 'citizens' ? (
           <>
-            <input
-              placeholder={`${t('district')}...`}
-              value={district}
-              onChange={(e) => setDistrict(e.target.value)}
-              style={{ marginTop: 12 }}
-            />
-            <table style={{ width: '100%', marginTop: 16, borderCollapse: 'collapse' }}>
+            <input placeholder={`${t('district')}...`} value={district} onChange={(e) => setDistrict(e.target.value)} />
+            <table className="data-table">
               <thead>
-                <tr style={{ borderBottom: '2px solid #e0e0e0' }}>
-                  <th style={{ textAlign: 'left', padding: 8 }}>#</th>
-                  <th style={{ textAlign: 'left', padding: 8 }}>{t('name')}</th>
-                  <th style={{ textAlign: 'left', padding: 8 }}>{t('district')}</th>
-                  <th style={{ textAlign: 'right', padding: 8 }}>{t('points')}</th>
+                <tr>
+                  <th>#</th>
+                  <th>{t('name')}</th>
+                  <th>{t('district')}</th>
+                  <th style={{ textAlign: 'right' }}>{t('points')}</th>
                 </tr>
               </thead>
               <tbody>
+                {entries.length === 0 && <tr><td colSpan={4} className="empty">{t('no_data')}</td></tr>}
                 {entries.map((e) => (
-                  <tr key={e.rank} style={{ borderBottom: '1px solid #eee' }}>
-                    <td style={{ padding: 8 }}>{e.rank}</td>
-                    <td style={{ padding: 8 }}>{e.display_name || 'Anonymous'}</td>
-                    <td style={{ padding: 8 }}>{e.district}</td>
-                    <td style={{ padding: 8, textAlign: 'right' }}>{e.points}</td>
+                  <tr key={e.rank}>
+                    <td className="rank-medal">{medal(e.rank)}</td>
+                    <td>{e.display_name || 'Anonymous'}</td>
+                    <td>{e.district}</td>
+                    <td style={{ textAlign: 'right', fontWeight: 700 }}>{e.points}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </>
         ) : (
-          <table style={{ width: '100%', marginTop: 16, borderCollapse: 'collapse' }}>
+          <table className="data-table">
             <thead>
-              <tr style={{ borderBottom: '2px solid #e0e0e0' }}>
-                <th style={{ textAlign: 'left', padding: 8 }}>{t('district')}</th>
-                <th style={{ textAlign: 'right', padding: 8 }}>{t('points')}</th>
-                <th style={{ textAlign: 'right', padding: 8 }}>{t('reports')}</th>
+              <tr>
+                <th>{t('district')}</th>
+                <th style={{ textAlign: 'right' }}>{t('points')}</th>
+                <th style={{ textAlign: 'right' }}>{t('reports')}</th>
               </tr>
             </thead>
             <tbody>
+              {districtEntries.length === 0 && <tr><td colSpan={3} className="empty">{t('no_data')}</td></tr>}
               {districtEntries.map((e) => (
-                <tr key={e.district} style={{ borderBottom: '1px solid #eee' }}>
-                  <td style={{ padding: 8 }}>{e.district}</td>
-                  <td style={{ padding: 8, textAlign: 'right' }}>{e.total_points}</td>
-                  <td style={{ padding: 8, textAlign: 'right' }}>{e.report_count}</td>
+                <tr key={e.district}>
+                  <td>{e.district}</td>
+                  <td style={{ textAlign: 'right', fontWeight: 700 }}>{e.total_points}</td>
+                  <td style={{ textAlign: 'right' }}>{e.report_count}</td>
                 </tr>
               ))}
             </tbody>

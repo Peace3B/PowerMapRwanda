@@ -1,0 +1,11 @@
+# Full dependency set for local development + ML training.
+# Includes heavy packages (TensorFlow, SHAP, pandas) used by ml/scripts.
+-r requirements.txt
+pandas==2.2.3
+shap==0.46.0
+tensorflow==2.18.0
+geoalchemy2==0.16.0
+alembic==1.14.0
+redis==5.2.1
+shapely==2.0.6
+openpyxl==3.1.5

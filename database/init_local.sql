@@ -1,4 +1,5 @@
 -- PowerMap Rwanda — local schema (no PostGIS required)
+-- Uses built-in gen_random_uuid() (PostgreSQL 13+); no extension required.
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 
 DROP TABLE IF EXISTS notification_queue CASCADE;
@@ -30,7 +31,7 @@ CREATE TYPE station_type AS ENUM ('generation', 'transmission', 'distribution');
 CREATE TYPE ticket_status AS ENUM ('open', 'acknowledged', 'closed');
 
 CREATE TABLE users (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     phone_encrypted BYTEA NOT NULL,
     phone_hash VARCHAR(64) NOT NULL UNIQUE,
     display_name VARCHAR(100),
@@ -107,7 +108,7 @@ CREATE TABLE synthetic_weather (
 );
 
 CREATE TABLE outage_reports (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID REFERENCES users(id),
     latitude DOUBLE PRECISION NOT NULL,
     longitude DOUBLE PRECISION NOT NULL,

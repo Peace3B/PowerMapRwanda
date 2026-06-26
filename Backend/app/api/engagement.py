@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_user
 from app.core.database import get_db
 from app.models.entities import Badge, User, UserBadge
-from app.schemas.api import LeaderboardEntry, UserProfileResponse
+from app.schemas.api import LeaderboardEntry, ProfileUpdate, UserProfileResponse
 from app.services.gamification_service import get_leaderboard
 from app.services.geo_utils import find_nearest_sector
 
@@ -37,6 +37,8 @@ async def get_profile(user: User = Depends(get_current_user), db: AsyncSession =
         id=user.id,
         display_name=user.display_name,
         role=role,
+        national_id=user.national_id,
+        profile_picture=user.profile_picture,
         district=user.district,
         sector_name=sector_name,
         home_latitude=user.home_latitude,
@@ -46,6 +48,26 @@ async def get_profile(user: User = Depends(get_current_user), db: AsyncSession =
         badges=[b[0] for b in badges.fetchall()],
         language=user.language,
     )
+
+
+@router.patch("/profile")
+async def update_profile(
+    body: ProfileUpdate,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    if body.display_name is not None and body.display_name.strip():
+        user.display_name = body.display_name.strip()
+    if body.national_id is not None:
+        user.national_id = body.national_id.strip() or None
+    if body.profile_picture is not None:
+        user.profile_picture = body.profile_picture or None
+    await db.flush()
+    return {
+        "display_name": user.display_name,
+        "national_id": user.national_id,
+        "profile_picture": user.profile_picture,
+    }
 
 
 @router.get("/leaderboard", response_model=list[LeaderboardEntry])

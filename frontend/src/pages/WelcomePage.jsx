@@ -22,7 +22,7 @@ export default function WelcomePage() {
   return (
     <div className="auth-page">
       <div className="auth-header">
-        <h1>{t('app_name')}</h1>
+        <span className="brand-badge">⚡ {t('app_name')}</span>
         <p>{t('welcome_subtitle')}</p>
       </div>
 
@@ -44,6 +44,10 @@ export default function WelcomePage() {
           signupTo="/auth/technician/signup"
         />
       </div>
+
+      <p className="auth-switch" style={{ marginTop: 24 }}>
+        <Link to="/auth/admin/login">🛡️ {t('admin_access')}</Link>
+      </p>
     </div>
   );
 }

@@ -3,3 +3,16 @@ __pycache__/
 *.pyc
 .DS_Store
 .ipynb_checkpoints/
+
+# Node / frontend build artifacts (must NOT be committed: breaks cloud builds)
+node_modules/
+dist/
+.vite/
+
+# Python virtual envs
+venv/
+.venv/
+env/
+
+# Vercel / local env
+.vercel/

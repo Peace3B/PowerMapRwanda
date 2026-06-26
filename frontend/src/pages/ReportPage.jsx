@@ -11,9 +11,20 @@ export default function ReportPage() {
   const [description, setDescription] = useState('');
   const [status, setStatus] = useState('');
   const [loading, setLoading] = useState(false);
+  const [myReports, setMyReports] = useState([]);
+
+  const loadReports = async () => {
+    try {
+      const { data } = await reports.list();
+      setMyReports(data);
+    } catch {
+      /* not critical */
+    }
+  };
 
   useEffect(() => {
     getLocation();
+    loadReports();
   }, []);
 
   const handleSubmit = async () => {
@@ -37,6 +48,7 @@ export default function ReportPage() {
         }
         window.dispatchEvent(new CustomEvent('powermap:map-refresh'));
         setDescription('');
+        loadReports();
       }
     } catch {
       enqueue(payload);
@@ -46,7 +58,7 @@ export default function ReportPage() {
   };
 
   return (
-    <div style={{ maxWidth: 480, margin: '20px auto', padding: 16 }}>
+    <div className="page-narrow">
       {!isOnline && <div className="offline-banner">{t('offline_mode')} ({queueSize})</div>}
       <div className="card">
         <h2>{t('report_outage')}</h2>
@@ -68,6 +80,23 @@ export default function ReportPage() {
           {t('submit')}
         </button>
         {status && <p style={{ marginTop: 12, color: '#1a5f2a' }}>{status}</p>}
+      </div>
+
+      <div className="card" style={{ marginTop: 16 }}>
+        <h3>{t('my_reports')}</h3>
+        {myReports.length === 0 ? (
+          <p style={{ color: '#888', fontSize: 13 }}>{t('no_reports_yet')}</p>
+        ) : (
+          myReports.map((r) => (
+            <div key={r.id} style={{ borderTop: '1px solid #eee', padding: '8px 0', fontSize: 13 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                <span>{new Date(r.reported_at).toLocaleString()}</span>
+                <span className={`status-badge status-${r.status}`}>{t(`status_${r.status}`)}</span>
+              </div>
+              {r.description && <div style={{ color: '#555', marginTop: 4 }}>{r.description}</div>}
+            </div>
+          ))
+        )}
       </div>
     </div>
   );

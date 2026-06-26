@@ -1,0 +1,814 @@
+﻿CELL 2
+# POWERMAP RWANDA ΓÇö MODEL NOTEBOOK
+# Data Overview & Summary Statistics
+
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import matplotlib.ticker as mtick
+import warnings
+warnings.filterwarnings('ignore')
+
+# ΓöÇΓöÇ 1. Load data
+df = pd.read_excel('rwanda_power_interruptions.xlsx')
+
+print("=" * 55)
+print("  POWERMAP RWANDA ΓÇö Dataset Overview")
+print("=" * 55)
+print(f"\n  Shape        : {df.shape[0]} rows ├ù {df.shape[1]} columns")
+print(f"  Columns      : {df.columns.tolist()}")
+print(f"  Memory usage : {df.memory_usage(deep=True).sum() / 1024:.1f} KB")
+
+# ΓöÇΓöÇ 2. Schema table
+print("\nΓöÇΓöÇ Raw Schema")
+schema = pd.DataFrame({
+    'Column'     : df.columns,
+    'Dtype'      : df.dtypes.values,
+    'Non-Null'   : df.notnull().sum().values,
+    'Null'       : df.isnull().sum().values,
+    'Unique'     : [df[c].nunique() for c in df.columns],
+    'Sample'     : [str(df[c].iloc[0])[:50] for c in df.columns]
+})
+print(schema.to_string(index=False))
+
+# ΓöÇΓöÇ 3. Basic stats
+print("\nΓöÇΓöÇ Status Distribution")
+print(df['Status'].value_counts().to_string())
+
+print("\nΓöÇΓöÇ Top 10 Districts Affected")
+print(df['District Affected'].value_counts().head(10).to_string())
+
+# ΓöÇΓöÇ 4. Visualise: schema summary bar
+fig, axes = plt.subplots(1, 3, figsize=(15, 4))
+fig.suptitle('PowerMap Rwanda ΓÇö Data Overview', fontsize=14, fontweight='bold', y=1.02)
+
+# 4a. Non-null counts per column
+cols_short = ['Date', 'Time', 'District', 'Sector', 'Reason', 'Status']
+null_counts = df.isnull().sum().values
+nonnull_counts = df.notnull().sum().values
+
+bars = axes[0].barh(cols_short, nonnull_counts, color='#3b82f6', edgecolor='none')
+axes[0].barh(cols_short, null_counts, left=nonnull_counts, color='#ef4444', edgecolor='none')
+axes[0].set_title('Non-null vs Null per column', fontsize=11)
+axes[0].set_xlabel('Record count')
+axes[0].legend(['Non-null', 'Null'], fontsize=9)
+for bar, v in zip(bars, nonnull_counts):
+    axes[0].text(v + 2, bar.get_y() + bar.get_height()/2, str(v),
+                 va='center', fontsize=9)
+
+# 4b. Status distribution
+status_counts = df['Status'].value_counts()
+colors_status = ['#00c896', '#f59e0b', '#ef4444']
+axes[1].pie(status_counts.values,
+            labels=status_counts.index,
+            autopct='%1.1f%%',
+            colors=colors_status[:len(status_counts)],
+            startangle=90,
+            textprops={'fontsize': 10})
+axes[1].set_title('Interruption Status', fontsize=11)
+
+# 4c. Top 10 districts
+top_dist = df['District Affected'].value_counts().head(10)
+axes[2].barh(top_dist.index[::-1], top_dist.values[::-1], color='#a78bfa', edgecolor='none')
+axes[2].set_title('Top 10 Districts Affected', fontsize=11)
+axes[2].set_xlabel('Count')
+for i, v in enumerate(top_dist.values[::-1]):
+    axes[2].text(v + 0.2, i, str(v), va='center', fontsize=9)
+
+plt.tight_layout()
+plt.savefig('01_data_overview.png', dpi=150, bbox_inches='tight')
+plt.show()
+print("\n[Saved] 01_data_overview.png")
+=====
+CELL 3
+
+# Data Engineering & Visualizations
+
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import matplotlib.ticker as mtick
+import warnings
+warnings.filterwarnings('ignore')
+
+# ΓöÇΓöÇ 1. Load & parse dates
+df = pd.read_excel('rwanda_power_interruptions.xlsx')
+df['Date'] = pd.to_datetime(df['Date'], dayfirst=True, errors='coerce')
+
+# ΓöÇΓöÇ 2. Parse duration from Time column
+def parse_duration(time_str):
+    """Extract outage duration in hours from 'HH:MM AM - HH:MM PM' strings."""
+    try:
+        parts = str(time_str).split(' - ')
+        if len(parts) != 2:
+            return np.nan
+        start = pd.to_datetime(parts[0].strip(), format='%I:%M %p')
+        end   = pd.to_datetime(parts[1].strip(), format='%I:%M %p')
+        diff  = (end - start).total_seconds() / 3600
+        return diff + 24 if diff < 0 else diff   # handle overnight
+    except Exception:
+        return np.nan
+
+df['Duration_Hours'] = df['Time'].apply(parse_duration)
+
+# ΓöÇΓöÇ 3. Temporal features
+df['Year']       = df['Date'].dt.year
+df['Month']      = df['Date'].dt.month
+df['MonthName']  = df['Date'].dt.strftime('%b')
+df['DayOfWeek']  = df['Date'].dt.dayofweek          # 0 = Monday
+df['IsWeekend']  = df['DayOfWeek'].isin([5, 6]).astype(int)
+
+# ΓöÇΓöÇ 4. Time-of-day features
+def parse_start_hour(time_str):
+    try:
+        start_part = str(time_str).split(' - ')[0].strip()
+        return pd.to_datetime(start_part, format='%I:%M %p').hour
+    except Exception:
+        return np.nan
+
+df['StartHour']  = df['Time'].apply(parse_start_hour)
+df['IsPeakHour'] = df['StartHour'].apply(
+    lambda h: 1 if pd.notna(h) and (7 <= h <= 9 or 17 <= h <= 19) else 0
+)
+
+# ΓöÇΓöÇ 5. District features
+df['District_Primary'] = df['District Affected'].str.split(',').str[0].str.strip()
+df['District_Primary'] = df['District_Primary'].str.split('&').str[0].str.strip()
+df['Multi_District']   = (df['District Affected'].str.contains(',|&', na=False)).astype(int)
+
+# ΓöÇΓöÇ 6. Reason categorisation
+def categorize_reason(reason):
+    r = str(reason).lower()
+    if 'maintenance' in r:              return 'Maintenance'
+    if 'construction' in r:             return 'Construction'
+    if 'extension' in r:                return 'Extension'
+    if 'upgrading' in r or 'upgrade' in r: return 'Upgrading'
+    if 'relocation' in r:               return 'Relocation'
+    if 'stringing' in r:                return 'Stringing'
+    if 'black start' in r or 'black test' in r: return 'Black Start Test'
+    return 'Other'
+
+df['Reason_Category'] = df['Reason'].apply(categorize_reason)
+
+# ΓöÇΓöÇ 7. Encoding (for model input)
+from sklearn.preprocessing import LabelEncoder
+le_district = LabelEncoder()
+le_reason   = LabelEncoder()
+df['District_Encoded']  = le_district.fit_transform(df['District_Primary'].fillna('Unknown'))
+df['Reason_Cat_Encoded'] = le_reason.fit_transform(df['Reason_Category'])
+
+# ΓöÇΓöÇ 8. Summary printout
+print("=" * 55)
+print("  Feature Engineering Summary")
+print("=" * 55)
+print(f"\n  Duration_Hours stats:")
+print(df['Duration_Hours'].describe().round(2).to_string())
+
+print(f"\n  Reason Category counts:")
+print(df['Reason_Category'].value_counts().to_string())
+
+print(f"\n  Engineered feature columns added:")
+new_cols = ['Duration_Hours','Year','Month','DayOfWeek','IsWeekend',
+            'StartHour','IsPeakHour','District_Primary','Multi_District',
+            'Reason_Category','District_Encoded','Reason_Cat_Encoded']
+for c in new_cols:
+    print(f"    {c:<25} dtype={df[c].dtype}  nulls={df[c].isnull().sum()}")
+
+# ΓöÇΓöÇ 9. Visualisations
+fig, axes = plt.subplots(2, 3, figsize=(18, 10))
+fig.suptitle('PowerMap Rwanda ΓÇö Data Engineering & Distributions', fontsize=14, fontweight='bold')
+
+PALETTE = ['#00c896','#3b82f6','#f59e0b','#ef4444','#a78bfa','#60a5fa','#94a3b8']
+
+# 9a. Monthly interruption count
+monthly = df.groupby(['Year', 'Month']).size().reset_index(name='Count')
+monthly['YM'] = monthly['Year'].astype(str) + '-' + monthly['Month'].apply(lambda m: f"{m:02d}")
+monthly = monthly.sort_values('YM')
+axes[0,0].bar(range(len(monthly)), monthly['Count'], color='#3b82f6', edgecolor='none')
+axes[0,0].set_xticks(range(0, len(monthly), 3))
+axes[0,0].set_xticklabels(monthly['YM'].values[::3], rotation=45, ha='right', fontsize=8)
+axes[0,0].set_title('Monthly Interruption Count (2021ΓÇô2026)', fontsize=11)
+axes[0,0].set_ylabel('Number of events')
+
+# 9b. Reason category distribution
+reason_counts = df['Reason_Category'].value_counts()
+axes[0,1].pie(reason_counts.values,
+              labels=reason_counts.index,
+              autopct='%1.1f%%',
+              colors=PALETTE[:len(reason_counts)],
+              startangle=90,
+              textprops={'fontsize': 9})
+axes[0,1].set_title('Reason Category Distribution', fontsize=11)
+
+# 9c. Duration distribution histogram
+durations = df['Duration_Hours'].dropna()
+axes[0,2].hist(durations, bins=20, color='#f59e0b', edgecolor='white', linewidth=0.5)
+axes[0,2].axvline(durations.mean(), color='#ef4444', linestyle='--', linewidth=1.5, label=f'Mean {durations.mean():.1f}h')
+axes[0,2].axvline(durations.median(), color='#00c896', linestyle='--', linewidth=1.5, label=f'Median {durations.median():.1f}h')
+axes[0,2].set_title('Duration Distribution (hours)', fontsize=11)
+axes[0,2].set_xlabel('Hours')
+axes[0,2].set_ylabel('Frequency')
+axes[0,2].legend(fontsize=9)
+
+# 9d. Avg duration by reason category
+avg_dur = df.groupby('Reason_Category')['Duration_Hours'].mean().sort_values(ascending=True)
+colors_bar = [PALETTE[i % len(PALETTE)] for i in range(len(avg_dur))]
+axes[1,0].barh(avg_dur.index, avg_dur.values, color=colors_bar, edgecolor='none')
+for i, v in enumerate(avg_dur.values):
+    axes[1,0].text(v + 0.05, i, f'{v:.1f}h', va='center', fontsize=9)
+axes[1,0].set_title('Average Duration by Reason Category', fontsize=11)
+axes[1,0].set_xlabel('Average hours')
+
+# 9e. Top 10 districts
+top_dist = df['District_Primary'].value_counts().head(10)
+axes[1,1].barh(top_dist.index[::-1], top_dist.values[::-1], color='#a78bfa', edgecolor='none')
+axes[1,1].set_title('Top 10 Districts (primary)', fontsize=11)
+axes[1,1].set_xlabel('Interruption count')
+for i, v in enumerate(top_dist.values[::-1]):
+    axes[1,1].text(v + 0.1, i, str(v), va='center', fontsize=9)
+
+# 9f. Interruptions by day of week
+dow_labels = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun']
+dow_counts = df['DayOfWeek'].value_counts().reindex(range(7), fill_value=0)
+bar_colors = ['#ef4444' if i in [5,6] else '#3b82f6' for i in range(7)]
+axes[1,2].bar(dow_labels, dow_counts.values, color=bar_colors, edgecolor='none')
+axes[1,2].set_title('Interruptions by Day of Week', fontsize=11)
+axes[1,2].set_ylabel('Count')
+
+from matplotlib.patches import Patch
+axes[1,2].legend(handles=[Patch(color='#3b82f6', label='Weekday'),
+                           Patch(color='#ef4444', label='Weekend')], fontsize=9)
+
+plt.tight_layout()
+plt.savefig('02_data_engineering.png', dpi=150, bbox_inches='tight')
+plt.show()
+print("\n[Saved] 02_data_engineering.png")
+
+# ΓöÇΓöÇ 10. Correlation heatmap
+import seaborn as sns
+
+num_features = ['Duration_Hours','Month','Year','DayOfWeek','IsWeekend',
+                'StartHour','IsPeakHour','Multi_District',
+                'District_Encoded','Reason_Cat_Encoded']
+corr = df[num_features].corr()
+
+fig, ax = plt.subplots(figsize=(10, 8))
+mask = np.triu(np.ones_like(corr, dtype=bool))
+sns.heatmap(corr, mask=mask, annot=True, fmt='.2f', cmap='coolwarm',
+            center=0, linewidths=0.5, ax=ax, annot_kws={'size': 9})
+ax.set_title('Feature Correlation Matrix', fontsize=13, fontweight='bold')
+plt.tight_layout()
+plt.savefig('02_correlation_heatmap.png', dpi=150, bbox_inches='tight')
+plt.show()
+print("[Saved] 02_correlation_heatmap.png")
+
+# ΓöÇΓöÇ 11. Save engineered dataset
+df.to_csv('rwanda_power_engineered.csv', index=False)
+print("[Saved] rwanda_power_engineered.csv ΓÇö engineered dataset ready for modelling")
+=====
+CELL 4
+# ============================================================
+# Model Architecture
+# ============================================================
+# Prerequisites: run cell_02 first, or load the saved CSV:
+#   df = pd.read_csv('rwanda_power_engineered.csv')
+# ============================================================
+
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import matplotlib.patches as mpatches
+import warnings
+warnings.filterwarnings('ignore')
+
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.model_selection import train_test_split, GridSearchCV, cross_val_score
+from sklearn.preprocessing import LabelEncoder, StandardScaler
+from sklearn.pipeline import Pipeline
+from sklearn.metrics import mean_squared_error, mean_absolute_error, r2_score
+from sklearn.utils.class_weight import compute_sample_weight
+
+try:
+    from xgboost import XGBClassifier
+    XGB_AVAILABLE = True
+except ImportError:
+    print("[Warning] xgboost not installed. Run: pip install xgboost")
+    XGB_AVAILABLE = False
+
+# ΓöÇΓöÇ 1. Load engineered data
+try:
+    df = pd.read_csv('rwanda_power_engineered.csv')
+except FileNotFoundError:
+    # Rebuild from raw if CSV not found
+    exec(open('cell_02_data_engineering.py').read())
+    df = pd.read_csv('rwanda_power_engineered.csv')
+
+df = df.dropna(subset=['Duration_Hours', 'Reason_Cat_Encoded', 'District_Encoded'])
+print(f"Working dataset: {len(df)} rows after dropping nulls")
+
+# ΓöÇΓöÇ 2. Define feature sets
+FEATURES_REGRESSION = [
+    'Month', 'Year', 'DayOfWeek', 'IsWeekend',
+    'StartHour', 'IsPeakHour', 'District_Encoded',
+    'Multi_District', 'Reason_Cat_Encoded'
+]
+
+FEATURES_CLASSIFICATION = [
+    'Month', 'Year', 'DayOfWeek', 'StartHour',
+    'District_Encoded', 'Duration_Hours', 'Multi_District'
+]
+
+TARGET_REGRESSION      = 'Duration_Hours'
+TARGET_CLASSIFICATION  = 'Reason_Cat_Encoded'
+
+print("\nΓöÇΓöÇ Feature sets")
+print(f"  Regression  ({len(FEATURES_REGRESSION)} features): {FEATURES_REGRESSION}")
+print(f"  Classification ({len(FEATURES_CLASSIFICATION)} features): {FEATURES_CLASSIFICATION}")
+
+# ΓöÇΓöÇ 3. Train/test split
+X_reg  = df[FEATURES_REGRESSION]
+y_reg  = df[TARGET_REGRESSION]
+
+X_cls  = df[FEATURES_CLASSIFICATION]
+y_cls  = df[TARGET_CLASSIFICATION]
+
+X_reg_train, X_reg_test, y_reg_train, y_reg_test = train_test_split(
+    X_reg, y_reg, test_size=0.2, random_state=42)
+
+X_cls_train, X_cls_test, y_cls_train, y_cls_test = train_test_split(
+    X_cls, y_cls, test_size=0.2, random_state=42, stratify=y_cls)
+
+print(f"\nΓöÇΓöÇ Train/Test split (80/20)")
+print(f"  Regression  ΓÇö train: {len(X_reg_train)}, test: {len(X_reg_test)}")
+print(f"  Classification ΓÇö train: {len(X_cls_train)}, test: {len(X_cls_test)}")
+
+# ΓöÇΓöÇ 4. Task A: Random Forest Regressor
+print("\n" + "=" * 55)
+print("  TASK A ΓÇö Random Forest Regressor (duration prediction)")
+print("=" * 55)
+
+rf_pipeline = Pipeline([
+    ('scaler', StandardScaler()),
+    ('rf', RandomForestRegressor(
+        n_estimators   = 200,
+        max_depth      = 10,
+        min_samples_leaf = 2,
+        max_features   = 'sqrt',
+        bootstrap      = True,
+        random_state   = 42,
+        n_jobs         = -1
+    ))
+])
+
+# Optional GridSearchCV (comment out if slow)
+param_grid = {
+    'rf__n_estimators': [100, 200],
+    'rf__max_depth'   : [5, 10, None]
+}
+print("\nRunning GridSearchCV (5-fold, optimising RMSE)...")
+gs = GridSearchCV(rf_pipeline, param_grid, cv=5,
+                  scoring='neg_root_mean_squared_error',
+                  n_jobs=-1, verbose=0)
+gs.fit(X_reg_train, y_reg_train)
+best_rf = gs.best_estimator_
+
+print(f"  Best params : {gs.best_params_}")
+print(f"  Best CV RMSE: {-gs.best_score_:.4f}")
+
+# ΓöÇΓöÇ 5. Task B: XGBoost Classifier
+print("\n" + "=" * 55)
+print("  TASK B ΓÇö XGBoost Classifier (cause classification)")
+print("=" * 55)
+
+if XGB_AVAILABLE:
+    n_classes = y_cls.nunique()
+    sample_weights = compute_sample_weight('balanced', y_cls_train)
+
+    xgb_model = XGBClassifier(
+        n_estimators      = 150,
+        max_depth         = 6,
+        learning_rate     = 0.1,
+        subsample         = 0.8,
+        colsample_bytree  = 0.8,
+        objective         = 'multi:softmax',
+        num_class         = n_classes,
+        reg_alpha         = 0.1,     # L1
+        reg_lambda        = 1.0,     # L2
+        use_label_encoder = False,
+        eval_metric       = 'mlogloss',
+        random_state      = 42,
+        n_jobs            = -1
+    )
+
+    xgb_model.fit(
+        X_cls_train, y_cls_train,
+        sample_weight = sample_weights,
+        eval_set      = [(X_cls_test, y_cls_test)],
+        verbose       = False
+    )
+    print(f"  Model trained: {n_classes} classes")
+    print(f"  Features used: {FEATURES_CLASSIFICATION}")
+else:
+    print("  [Skipped] xgboost not available.")
+
+# ΓöÇΓöÇ 6. Architecture diagram
+fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(18, 9))
+fig.suptitle('PowerMap Rwanda ΓÇö Model Architecture', fontsize=14, fontweight='bold')
+
+def draw_arch(ax, title, layers):
+    """
+    layers: list of dicts with keys:
+        label (str), name (str), desc (str), badge (str), color (str)
+    """
+    ax.set_xlim(0, 10)
+    ax.set_ylim(0, len(layers) * 2 + 1)
+    ax.axis('off')
+    ax.set_title(title, fontsize=12, fontweight='bold', pad=12)
+
+    for i, layer in enumerate(layers):
+        y = len(layers) * 2 - i * 2
+
+        # Side label
+        ax.text(0.1, y - 0.5, layer['label'],
+                fontsize=8, color='#64748b', va='center',
+                fontfamily='monospace')
+
+        # Box
+        rect = mpatches.FancyBboxPatch(
+            (1.5, y - 1.1), 7.8, 1.2,
+            boxstyle='round,pad=0.1',
+            linewidth=1,
+            edgecolor=layer['color'],
+            facecolor=layer['color'] + '22'
+        )
+        ax.add_patch(rect)
+
+        # Layer name
+        ax.text(1.8, y - 0.35, layer['name'],
+                fontsize=10, fontweight='bold', color=layer['color'], va='center')
+
+        # Description
+        ax.text(1.8, y - 0.8, layer['desc'],
+                fontsize=7.5, color='#94a3b8', va='center')
+
+        # Badge
+        ax.text(9.1, y - 0.5, layer['badge'],
+                fontsize=8, color=layer['color'], va='center',
+                ha='right', fontfamily='monospace')
+
+        # Arrow to next
+        if i < len(layers) - 1:
+            ax.annotate('', xy=(5.4, y - 1.15), xytext=(5.4, y - 1.85),
+                        arrowprops=dict(arrowstyle='->', color='#334155', lw=1.2))
+
+# Task A layers
+layers_a = [
+    dict(label='Input',        name='Feature Matrix X',
+         desc='Month, Year, DayOfWeek, IsWeekend, StartHour, IsPeakHour, District_Encoded, Multi_District, Reason_Cat_Encoded',
+         badge='9 features', color='#00c896'),
+    dict(label='Preprocess',   name='StandardScaler + LabelEncoder',
+         desc='Numeric features scaled to zero mean / unit variance ┬╖ Categorical label-encoded',
+         badge='sklearn Pipeline', color='#94a3b8'),
+    dict(label='Ensemble',     name='RandomForestRegressor',
+         desc='n_estimators=200  max_depth=10  min_samples_leaf=2  max_features="sqrt"  bootstrap=True',
+         badge='200 trees', color='#3b82f6'),
+    dict(label='Optimisation', name='GridSearchCV (5-fold CV)',
+         desc='param grid: n_estimators Γêê {100,200,300}, max_depth Γêê {5,10,None}  ┬╖ scoring=RMSE',
+         badge='GridSearchCV', color='#f59e0b'),
+    dict(label='Output',       name='Predicted Duration (hours)',
+         desc='Continuous real value ┬╖ post-processed: ┼╖ = max(0, ┼╖)',
+         badge='┼╖ Γêê Γä¥Γü║', color='#ef4444'),
+]
+
+# Task B layers
+layers_b = [
+    dict(label='Input',        name='Feature Matrix X',
+         desc='Month, Year, DayOfWeek, StartHour, District_Encoded, Duration_Hours, Multi_District',
+         badge='7 features', color='#00c896'),
+    dict(label='Imbalance',    name='SMOTE + sample_weight',
+         desc='Minority classes oversampled (Construction, Stringing, Black Start) ┬╖ compute_sample_weight("balanced")',
+         badge='class balancing', color='#a78bfa'),
+    dict(label='Boosting',     name='XGBClassifier',
+         desc='n_estimators=150  max_depth=6  lr=0.1  subsample=0.8  objective="multi:softmax"  num_class=7',
+         badge='150 rounds', color='#3b82f6'),
+    dict(label='Regularise',   name='L1 + L2 Regularisation',
+         desc='reg_alpha=0.1 (L1 Lasso)  reg_lambda=1.0 (L2 Ridge)  ┬╖ Early stopping on val loss',
+         badge='╬▒=0.1  ╬╗=1.0', color='#f59e0b'),
+    dict(label='Output',       name='Predicted Reason Category',
+         desc='7 classes: Maintenance, Extension, Construction, Upgrading, Relocation, Stringing, Black Start Test',
+         badge='7 classes', color='#ef4444'),
+]
+
+draw_arch(ax1, 'Task A ΓÇö Random Forest Regressor\n(Duration Prediction)', layers_a)
+draw_arch(ax2, 'Task B ΓÇö XGBoost Classifier\n(Cause Classification)', layers_b)
+
+plt.tight_layout()
+plt.savefig('03_model_architecture.png', dpi=150, bbox_inches='tight')
+plt.show()
+print("\n[Saved] 03_model_architecture.png")
+
+# ΓöÇΓöÇ 7. Feature importance plot (Random Forest)
+importances = best_rf.named_steps['rf'].feature_importances_
+feat_imp = pd.Series(importances, index=FEATURES_REGRESSION).sort_values(ascending=True)
+
+fig, ax = plt.subplots(figsize=(9, 5))
+colors = ['#00c896' if v == feat_imp.max() else '#3b82f6' for v in feat_imp.values]
+bars = ax.barh(feat_imp.index, feat_imp.values, color=colors, edgecolor='none')
+for bar, v in zip(bars, feat_imp.values):
+    ax.text(v + 0.003, bar.get_y() + bar.get_height()/2,
+            f'{v:.3f}', va='center', fontsize=9)
+ax.set_title('Feature Importance ΓÇö Random Forest Regressor', fontsize=12, fontweight='bold')
+ax.set_xlabel('Importance (mean decrease in impurity)')
+plt.tight_layout()
+plt.savefig('03_feature_importance.png', dpi=150, bbox_inches='tight')
+plt.show()
+print("[Saved] 03_feature_importance.png")
+
+# ΓöÇΓöÇ 8. Save models
+import joblib
+joblib.dump(best_rf, 'model_rf_regressor.pkl')
+print("[Saved] model_rf_regressor.pkl")
+
+if XGB_AVAILABLE:
+    joblib.dump(xgb_model, 'model_xgb_classifier.pkl')
+    print("[Saved] model_xgb_classifier.pkl")
+
+# Store test sets for cell 04
+np.save('X_reg_test.npy', X_reg_test.values)
+np.save('y_reg_test.npy', y_reg_test.values)
+np.save('X_cls_test.npy', X_cls_test.values)
+np.save('y_cls_test.npy', y_cls_test.values)
+print("[Saved] Test arrays for cell_04_performance_metrics.py")
+=====
+CELL 5
+# ============================================================
+# Initial Performance Metrics
+# ============================================================
+# Prerequisites: run cells 01ΓÇô03 first, or load saved artefacts:
+#   best_rf   = joblib.load('model_rf_regressor.pkl')
+#   xgb_model = joblib.load('model_xgb_classifier.pkl')
+# ============================================================
+
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import matplotlib.patches as mpatches
+import warnings
+warnings.filterwarnings('ignore')
+
+import joblib
+from sklearn.metrics import (
+    mean_squared_error, mean_absolute_error, r2_score,
+    accuracy_score, precision_score, recall_score, f1_score,
+    confusion_matrix, classification_report,
+    roc_auc_score, roc_curve, ConfusionMatrixDisplay
+)
+from sklearn.model_selection import cross_val_score, learning_curve
+from sklearn.preprocessing import label_binarize
+
+try:
+    from xgboost import XGBClassifier
+    XGB_AVAILABLE = True
+except ImportError:
+    XGB_AVAILABLE = False
+
+# ΓöÇΓöÇ 1. Load models and test data
+best_rf   = joblib.load('model_rf_regressor.pkl')
+X_reg_test = np.load('X_reg_test.npy')
+y_reg_test = np.load('y_reg_test.npy')
+
+if XGB_AVAILABLE:
+    xgb_model  = joblib.load('model_xgb_classifier.pkl')
+    X_cls_test = np.load('X_cls_test.npy')
+    y_cls_test = np.load('y_cls_test.npy')
+
+# Also reload full data for cross-val and learning curves
+df = pd.read_csv('rwanda_power_engineered.csv').dropna(
+    subset=['Duration_Hours','Reason_Cat_Encoded','District_Encoded'])
+
+FEATURES_REG = ['Month','Year','DayOfWeek','IsWeekend','StartHour',
+                'IsPeakHour','District_Encoded','Multi_District','Reason_Cat_Encoded']
+FEATURES_CLS = ['Month','Year','DayOfWeek','StartHour',
+                'District_Encoded','Duration_Hours','Multi_District']
+
+X_reg_full = df[FEATURES_REG].values
+y_reg_full = df['Duration_Hours'].values
+X_cls_full = df[FEATURES_CLS].values
+y_cls_full = df['Reason_Cat_Encoded'].values
+
+CLASS_NAMES = ['Maintenance','Extension','Construction','Upgrading',
+               'Relocation','Stringing','Black Start', 'Other']
+
+# ΓöÇΓöÇ 2. Task A regression metrics
+print("=" * 55)
+print("  TASK A ΓÇö Regression Metrics")
+print("=" * 55)
+
+y_pred_reg = best_rf.predict(X_reg_test)
+y_pred_reg = np.maximum(0, y_pred_reg)   # clip negatives
+
+rmse = np.sqrt(mean_squared_error(y_reg_test, y_pred_reg))
+mae  = mean_absolute_error(y_reg_test, y_pred_reg)
+r2   = r2_score(y_reg_test, y_pred_reg)
+mape = np.mean(np.abs((y_reg_test - y_pred_reg) / np.maximum(y_reg_test, 0.1))) * 100
+
+print(f"\n  R┬▓ Score : {r2:.4f}")
+print(f"  RMSE     : {rmse:.4f} hours")
+print(f"  MAE      : {mae:.4f} hours")
+print(f"  MAPE     : {mape:.2f}%")
+
+# 5-fold CV RMSE
+cv_rmse = -cross_val_score(best_rf, X_reg_full, y_reg_full,
+                            cv=5, scoring='neg_root_mean_squared_error', n_jobs=-1)
+print(f"\n  5-fold CV RMSE: {cv_rmse.mean():.4f} ┬▒ {cv_rmse.std():.4f}")
+
+# ΓöÇΓöÇ 3. Task B classification metrics
+print("\n" + "=" * 55)
+print("  TASK B ΓÇö Classification Metrics")
+print("=" * 55)
+
+if XGB_AVAILABLE:
+    y_pred_cls = xgb_model.predict(X_cls_test)
+    y_pred_proba = xgb_model.predict_proba(X_cls_test)
+
+    acc    = accuracy_score(y_cls_test, y_pred_cls)
+    f1_mac = f1_score(y_cls_test, y_pred_cls, average='macro', zero_division=0)
+    f1_wt  = f1_score(y_cls_test, y_pred_cls, average='weighted', zero_division=0)
+    prec   = precision_score(y_cls_test, y_pred_cls, average='weighted', zero_division=0)
+    rec    = recall_score(y_cls_test, y_pred_cls, average='weighted', zero_division=0)
+
+    print(f"\n  Accuracy        : {acc:.4f}")
+    print(f"  Macro F1        : {f1_mac:.4f}")
+    print(f"  Weighted F1     : {f1_wt:.4f}")
+    print(f"  Weighted Prec.  : {prec:.4f}")
+    print(f"  Weighted Recall : {rec:.4f}")
+
+    n_classes_present = len(np.unique(y_cls_full))
+    y_bin = label_binarize(y_cls_test, classes=np.arange(n_classes_present))
+    try:
+        roc_auc = roc_auc_score(y_bin, y_pred_proba[:, :n_classes_present],
+                                multi_class='ovr', average='macro')
+        print(f"  Macro ROC-AUC   : {roc_auc:.4f}")
+    except Exception as e:
+        print(f"  ROC-AUC skipped: {e}")
+
+    print("\nΓöÇΓöÇ Per-class Report")
+    n_cls = min(len(CLASS_NAMES), len(np.unique(y_cls_test)))
+    print(classification_report(y_cls_test, y_pred_cls,
+                                 target_names=CLASS_NAMES[:n_cls],
+                                 zero_division=0))
+
+# ΓöÇΓöÇ 4. Plots
+fig = plt.figure(figsize=(20, 14))
+fig.suptitle('PowerMap Rwanda ΓÇö Initial Performance Metrics', fontsize=15, fontweight='bold')
+
+# 4a. Predicted vs actual scatter (regression)
+ax1 = fig.add_subplot(2, 3, 1)
+ax1.scatter(y_reg_test, y_pred_reg, alpha=0.6, color='#00c896', edgecolors='none', s=45)
+lim = max(y_reg_test.max(), y_pred_reg.max()) + 1
+ax1.plot([0, lim], [0, lim], '--', color='#3b82f6', linewidth=1.5, label='Ideal fit')
+ax1.set_title('Predicted vs Actual Duration', fontsize=11, fontweight='bold')
+ax1.set_xlabel('Actual (hours)')
+ax1.set_ylabel('Predicted (hours)')
+ax1.legend(fontsize=9)
+ax1.text(0.05, 0.92, f'R┬▓={r2:.3f}  RMSE={rmse:.2f}h',
+         transform=ax1.transAxes, fontsize=9, color='#f59e0b')
+
+# 4b. Residuals histogram
+ax2 = fig.add_subplot(2, 3, 2)
+residuals = y_reg_test - y_pred_reg
+ax2.hist(residuals, bins=20, color='#3b82f6', edgecolor='white', linewidth=0.5)
+ax2.axvline(0, color='#ef4444', linestyle='--', linewidth=1.5)
+ax2.set_title('Residuals Distribution', fontsize=11, fontweight='bold')
+ax2.set_xlabel('Residual (actual ΓêÆ predicted)')
+ax2.set_ylabel('Frequency')
+ax2.text(0.05, 0.92, f'Mean={residuals.mean():.2f}  Std={residuals.std():.2f}',
+         transform=ax2.transAxes, fontsize=9)
+
+# 4c. CV RMSE across folds
+ax3 = fig.add_subplot(2, 3, 3)
+fold_labels = [f'Fold {i+1}' for i in range(len(cv_rmse))]
+bars = ax3.bar(fold_labels, cv_rmse, color='#a78bfa', edgecolor='none')
+ax3.axhline(cv_rmse.mean(), color='#ef4444', linestyle='--', linewidth=1.5,
+            label=f'Mean RMSE = {cv_rmse.mean():.3f}')
+ax3.set_title('5-Fold CV RMSE (Regression)', fontsize=11, fontweight='bold')
+ax3.set_ylabel('RMSE (hours)')
+ax3.legend(fontsize=9)
+for bar, v in zip(bars, cv_rmse):
+    ax3.text(bar.get_x() + bar.get_width()/2, v + 0.01, f'{v:.3f}',
+             ha='center', fontsize=9)
+
+if XGB_AVAILABLE:
+    # 4d. Confusion matrix
+    ax4 = fig.add_subplot(2, 3, 4)
+    n_cls = min(len(CLASS_NAMES), len(np.unique(np.concatenate([y_cls_test, y_pred_cls]))))
+    cm = confusion_matrix(y_cls_test, y_pred_cls)
+    im = ax4.imshow(cm, interpolation='nearest', cmap='Blues')
+    ax4.set_title('Confusion Matrix (Classification)', fontsize=11, fontweight='bold')
+    ax4.set_xlabel('Predicted label')
+    ax4.set_ylabel('True label')
+    tick_marks = np.arange(cm.shape[0])
+    ax4.set_xticks(tick_marks)
+    ax4.set_yticks(tick_marks)
+    ax4.set_xticklabels(CLASS_NAMES[:cm.shape[0]], rotation=45, ha='right', fontsize=8)
+    ax4.set_yticklabels(CLASS_NAMES[:cm.shape[0]], fontsize=8)
+    thresh = cm.max() / 2.
+    for i in range(cm.shape[0]):
+        for j in range(cm.shape[1]):
+            ax4.text(j, i, str(cm[i, j]), ha='center', va='center', fontsize=8,
+                     color='white' if cm[i, j] > thresh else 'black')
+    plt.colorbar(im, ax=ax4)
+
+    # 4e. Per-class F1 scores
+    ax5 = fig.add_subplot(2, 3, 5)
+    f1_per = f1_score(y_cls_test, y_pred_cls, average=None, zero_division=0)
+    PALETTE = ['#00c896','#3b82f6','#f59e0b','#ef4444','#a78bfa','#60a5fa','#94a3b8']
+    bars5 = ax5.bar(CLASS_NAMES[:len(f1_per)], f1_per,
+                    color=PALETTE[:len(f1_per)], edgecolor='none')
+    ax5.axhline(f1_mac, color='#ef4444', linestyle='--', linewidth=1.2,
+                label=f'Macro avg = {f1_mac:.3f}')
+    ax5.set_title('Per-class F1 Score', fontsize=11, fontweight='bold')
+    ax5.set_ylabel('F1 Score')
+    ax5.set_ylim(0, 1.05)
+    ax5.set_xticklabels(CLASS_NAMES[:len(f1_per)], rotation=45, ha='right', fontsize=8)
+    ax5.legend(fontsize=9)
+    for bar, v in zip(bars5, f1_per):
+        ax5.text(bar.get_x() + bar.get_width()/2, v + 0.01,
+                 f'{v:.2f}', ha='center', fontsize=8)
+
+# 4f. Learning curve (regression model)
+ax6 = fig.add_subplot(2, 3, 6)
+train_sizes, train_scores, val_scores = learning_curve(
+    best_rf, X_reg_full, y_reg_full,
+    cv=5, scoring='neg_root_mean_squared_error',
+    train_sizes=np.linspace(0.1, 1.0, 8),
+    n_jobs=-1
+)
+train_mean = -train_scores.mean(axis=1)
+train_std  = train_scores.std(axis=1)
+val_mean   = -val_scores.mean(axis=1)
+val_std    = val_scores.std(axis=1)
+
+ax6.plot(train_sizes, train_mean, 'o-', color='#3b82f6', label='Training RMSE')
+ax6.fill_between(train_sizes, train_mean - train_std, train_mean + train_std,
+                 alpha=0.15, color='#3b82f6')
+ax6.plot(train_sizes, val_mean, 'o-', color='#00c896', label='Validation RMSE')
+ax6.fill_between(train_sizes, val_mean - val_std, val_mean + val_std,
+                 alpha=0.15, color='#00c896')
+ax6.set_title('Learning Curve (RF Regressor)', fontsize=11, fontweight='bold')
+ax6.set_xlabel('Training set size')
+ax6.set_ylabel('RMSE (hours)')
+ax6.legend(fontsize=9)
+
+plt.tight_layout()
+plt.savefig('04_performance_metrics.png', dpi=150, bbox_inches='tight')
+plt.show()
+print("[Saved] 04_performance_metrics.png")
+
+# ΓöÇΓöÇ 5. ROC curves (one-vs-rest, classification)
+if XGB_AVAILABLE:
+    n_cls_present = len(np.unique(y_cls_full))
+    y_bin = label_binarize(y_cls_test, classes=np.arange(n_cls_present))
+    proba = y_pred_proba[:, :n_cls_present]
+
+    fig2, ax = plt.subplots(figsize=(9, 7))
+    PALETTE = ['#00c896','#3b82f6','#f59e0b','#ef4444','#a78bfa','#60a5fa','#94a3b8']
+
+    for i in range(min(n_cls_present, y_bin.shape[1])):
+        if y_bin[:, i].sum() == 0:
+            continue
+        fpr, tpr, _ = roc_curve(y_bin[:, i], proba[:, i])
+        auc_i = roc_auc_score(y_bin[:, i], proba[:, i])
+        ax.plot(fpr, tpr, color=PALETTE[i % len(PALETTE)], linewidth=1.8,
+                label=f'{CLASS_NAMES[i]} (AUC={auc_i:.2f})')
+
+    ax.plot([0, 1], [0, 1], 'k--', linewidth=1, label='Random')
+    ax.set_title('ROC Curves ΓÇö One-vs-Rest (Cause Classification)', fontsize=12, fontweight='bold')
+    ax.set_xlabel('False Positive Rate')
+    ax.set_ylabel('True Positive Rate')
+    ax.legend(fontsize=9, loc='lower right')
+    plt.tight_layout()
+    plt.savefig('04_roc_curves.png', dpi=150, bbox_inches='tight')
+    plt.show()
+    print("[Saved] 04_roc_curves.png")
+
+# ΓöÇΓöÇ 6. Summary printout
+print("\n" + "=" * 55)
+print("  FINAL METRICS SUMMARY")
+print("=" * 55)
+print(f"\n  Task A ΓÇö Random Forest Regressor")
+print(f"  Γö£ΓöÇ R┬▓       : {r2:.4f}")
+print(f"  Γö£ΓöÇ RMSE     : {rmse:.4f} hrs")
+print(f"  Γö£ΓöÇ MAE      : {mae:.4f} hrs")
+print(f"  ΓööΓöÇ CV RMSE  : {cv_rmse.mean():.4f} ┬▒ {cv_rmse.std():.4f}")
+
+if XGB_AVAILABLE:
+    print(f"\n  Task B ΓÇö XGBoost Classifier")
+    print(f"  Γö£ΓöÇ Accuracy    : {acc:.4f}")
+    print(f"  Γö£ΓöÇ Macro F1    : {f1_mac:.4f}")
+    print(f"  Γö£ΓöÇ Weighted F1 : {f1_wt:.4f}")
+    try:
+        print(f"  ΓööΓöÇ ROC-AUC     : {roc_auc:.4f}")
+    except Exception:
+        pass
+=====

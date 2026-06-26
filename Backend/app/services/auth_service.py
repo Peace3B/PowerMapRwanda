@@ -27,6 +27,8 @@ async def _ensure_user_location_columns(db: AsyncSession) -> None:
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS district VARCHAR(100)",
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS home_latitude DOUBLE PRECISION",
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS home_longitude DOUBLE PRECISION",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS national_id VARCHAR(32)",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_picture TEXT",
     ):
         await db.execute(text(stmt))
 
@@ -130,22 +132,19 @@ async def request_otp(phone: str, db: AsyncSession) -> dict:
 async def verify_otp(
     db: AsyncSession,
     phone: str,
-    otp: str,
+    otp: str | None = None,
     display_name: str | None = None,
     role: str | None = None,
     latitude: float | None = None,
     longitude: float | None = None,
     district: str | None = None,
     registration_code: str | None = None,
+    national_id: str | None = None,
+    profile_picture: str | None = None,
 ) -> dict:
+    # OTP has been removed: this is now a register-or-login call keyed on phone.
     phone = normalize_phone(phone)
-    otp = otp.strip()
 
-    stored = await _get_otp_db(db, phone)
-    if not stored or stored != otp:
-        raise ValueError("Invalid or expired OTP")
-
-    await _delete_otp_db(db, phone)
     await _ensure_user_location_columns(db)
     phone_h = hash_phone(phone)
     result = await db.execute(select(User).where(User.phone_hash == phone_h))
@@ -155,12 +154,16 @@ async def verify_otp(
     if is_new_user:
         if not display_name or not display_name.strip():
             raise ValueError("Display name is required for new accounts")
-        if role not in ("citizen", "technician"):
-            raise ValueError("Account type must be citizen or technician")
+        if role not in ("citizen", "technician", "admin"):
+            raise ValueError("Account type must be citizen, technician or admin")
 
         if role == "technician" and settings.technician_registration_code:
             if registration_code != settings.technician_registration_code:
                 raise ValueError("Invalid technician registration code")
+
+        if role == "admin":
+            if registration_code != settings.admin_registration_code:
+                raise ValueError("Invalid admin registration code")
 
         resolved_district = district
         if role == "citizen":
@@ -174,11 +177,11 @@ async def verify_otp(
             text("""
                 INSERT INTO users (
                     id, phone_encrypted, phone_hash, display_name, role,
-                    district, home_latitude, home_longitude
+                    district, home_latitude, home_longitude, national_id, profile_picture
                 )
                 VALUES (
                     :id, :enc, :hash, :name, CAST(:role AS user_role),
-                    :district, :lat, :lon
+                    :district, :lat, :lon, :national_id, :profile_picture
                 )
             """),
             {
@@ -190,6 +193,8 @@ async def verify_otp(
                 "district": resolved_district,
                 "lat": latitude if role == "citizen" else None,
                 "lon": longitude if role == "citizen" else None,
+                "national_id": national_id.strip() if national_id else None,
+                "profile_picture": profile_picture or None,
             },
         )
         result = await db.execute(select(User).where(User.id == user_id))

@@ -1,26 +1,20 @@
+# Runtime dependencies (kept lean for cloud free tiers such as Render).
+# For local ML training (TensorFlow/LSTM, SHAP, pandas) use requirements-full.txt.
 fastapi==0.115.6
 uvicorn[standard]==0.34.0
 sqlalchemy[asyncio]==2.0.36
 asyncpg==0.30.0
-geoalchemy2==0.16.0
-alembic==1.14.0
 pydantic==2.10.3
 pydantic-settings==2.7.0
 python-jose[cryptography]==3.3.0
 passlib[bcrypt]==1.7.4
+cryptography==44.0.0
+python-multipart==0.0.20
 httpx==0.28.1
-redis==5.2.1
 beautifulsoup4==4.12.3
 lxml==5.3.0
 numpy==2.2.1
-pandas==2.2.3
 scikit-learn==1.6.0
 xgboost==2.1.3
-shap==0.46.0
-tensorflow==2.18.0
-apscheduler==3.10.4
-cryptography==44.0.0
-python-multipart==0.0.20
-shapely==2.0.6
 joblib==1.4.2
-openpyxl==3.1.5
+apscheduler==3.10.4

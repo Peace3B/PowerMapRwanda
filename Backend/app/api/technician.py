@@ -6,9 +6,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import require_technician
 from app.core.database import get_db
-from app.models.entities import OutageCluster, OutageTicket, TicketStatus, User
-from app.schemas.api import AnalyticsSummary, TicketAcknowledge, TicketClose, TicketResponse
+from app.models.entities import OutageCluster, OutageTicket, RegSchedule, TicketStatus, User
+from app.schemas.api import (
+    AnalyticsSummary, ComplaintResponse, ComplaintStatusUpdate, ScheduleCreate,
+    TicketAcknowledge, TicketClose, TicketResponse,
+)
 from app.services.ml_service import models_loaded, predict_cause, predict_restoration
+from app.services.notification_service import queue_notification
 from app.services.risk_service import compute_sector_features
 
 router = APIRouter(prefix="/technician", tags=["Technician Dashboard"])
@@ -24,6 +28,173 @@ async def list_schedules(user: User = Depends(require_technician), db: AsyncSess
         """)
     )
     return [dict(r._mapping) for r in result.fetchall()]
+
+
+@router.post("/schedules")
+async def create_schedule(
+    body: ScheduleCreate,
+    user: User = Depends(require_technician),
+    db: AsyncSession = Depends(get_db),
+):
+    schedule = RegSchedule(
+        title=body.title,
+        description=body.description,
+        reason_category=body.reason_category or "Maintenance",
+        scheduled_start=body.scheduled_start,
+        scheduled_end=body.scheduled_end,
+        affected_districts=body.affected_districts or [],
+        affected_sectors=body.affected_sectors or [],
+        source_url="technician",
+        is_stale=False,
+    )
+    db.add(schedule)
+    await db.flush()
+
+    # Notify citizens in affected districts so they can prepare for the maintenance.
+    notified = 0
+    if body.affected_districts:
+        when = body.scheduled_start.strftime("%Y-%m-%d %H:%M")
+        msg = (
+            f"REG maintenance ({body.reason_category or 'Maintenance'}) on {when}: "
+            f"{body.title}. Affected: {', '.join(body.affected_districts)}. Please prepare."
+        )
+        users = await db.execute(
+            text("SELECT id FROM users WHERE role = 'citizen' AND district = ANY(:districts ::text[])"),
+            {"districts": body.affected_districts},
+        )
+        for row in users.fetchall():
+            await queue_notification(db, row.id, msg)
+            notified += 1
+
+    return {"id": schedule.id, "notified": notified}
+
+
+_ALLOWED_REPORT_STATUS = {"pending", "verified", "unverified", "noise", "closed"}
+
+
+@router.patch("/complaints/{report_id}/status", response_model=ComplaintResponse)
+async def update_complaint_status(
+    report_id: str,
+    body: ComplaintStatusUpdate,
+    user: User = Depends(require_technician),
+    db: AsyncSession = Depends(get_db),
+):
+    new_status = body.status.strip().lower()
+    if new_status not in _ALLOWED_REPORT_STATUS:
+        raise HTTPException(400, f"Invalid status. Allowed: {', '.join(sorted(_ALLOWED_REPORT_STATUS))}")
+
+    result = await db.execute(
+        text("""
+            UPDATE outage_reports
+            SET status = CAST(:status AS report_status)
+            WHERE id = CAST(:id AS uuid)
+            RETURNING id
+        """),
+        {"status": new_status, "id": report_id},
+    )
+    if result.fetchone() is None:
+        raise HTTPException(404, "Report not found")
+
+    row = await db.execute(
+        text("""
+            SELECT r.id, r.latitude, r.longitude, r.description, r.status::text AS status,
+                   r.reported_at, s.sector_name, s.district
+            FROM outage_reports r
+            LEFT JOIN sectors s ON s.id = r.sector_id
+            WHERE r.id = CAST(:id AS uuid)
+        """),
+        {"id": report_id},
+    )
+    r = row.fetchone()
+    return ComplaintResponse(
+        id=r.id, latitude=r.latitude, longitude=r.longitude,
+        sector_name=r.sector_name, district=r.district,
+        description=r.description, status=r.status, reported_at=r.reported_at,
+    )
+
+
+@router.get("/complaints", response_model=list[ComplaintResponse])
+async def list_complaints(user: User = Depends(require_technician), db: AsyncSession = Depends(get_db)):
+    result = await db.execute(
+        text("""
+            SELECT r.id, r.latitude, r.longitude, r.description, r.status::text AS status,
+                   r.reported_at, s.sector_name, s.district
+            FROM outage_reports r
+            LEFT JOIN sectors s ON s.id = r.sector_id
+            ORDER BY r.reported_at DESC
+            LIMIT 100
+        """)
+    )
+    return [
+        ComplaintResponse(
+            id=row.id,
+            latitude=row.latitude,
+            longitude=row.longitude,
+            sector_name=row.sector_name,
+            district=row.district,
+            description=row.description,
+            status=row.status,
+            reported_at=row.reported_at,
+        )
+        for row in result.fetchall()
+    ]
+
+
+@router.get("/overview")
+async def dashboard_overview(user: User = Depends(require_technician), db: AsyncSession = Depends(get_db)):
+    """High-level KPIs for the technician 'what happened' dashboard."""
+    reports_total = (await db.execute(text("SELECT COUNT(*) FROM outage_reports"))).scalar() or 0
+    reports_today = (await db.execute(
+        text("SELECT COUNT(*) FROM outage_reports WHERE reported_at >= date_trunc('day', NOW())")
+    )).scalar() or 0
+    reports_24h = (await db.execute(
+        text("SELECT COUNT(*) FROM outage_reports WHERE reported_at >= NOW() - INTERVAL '24 hours'")
+    )).scalar() or 0
+    pending = (await db.execute(
+        text("SELECT COUNT(*) FROM outage_reports WHERE status = 'pending'")
+    )).scalar() or 0
+    resolved = (await db.execute(
+        text("SELECT COUNT(*) FROM outage_reports WHERE status IN ('verified','closed')")
+    )).scalar() or 0
+    clusters_active = (await db.execute(
+        text("SELECT COUNT(*) FROM outage_clusters WHERE restored_at IS NULL")
+    )).scalar() or 0
+    tickets_open = (await db.execute(
+        text("SELECT COUNT(*) FROM outage_tickets WHERE status != 'closed'")
+    )).scalar() or 0
+    schedules_upcoming = (await db.execute(
+        text("SELECT COUNT(*) FROM reg_schedules WHERE scheduled_start > NOW() AND is_stale = false")
+    )).scalar() or 0
+    high_risk = (await db.execute(
+        text("""
+            SELECT COUNT(*) FROM (
+                SELECT DISTINCT ON (sector_id) risk_level
+                FROM sector_risk_scores ORDER BY sector_id, computed_at DESC
+            ) latest WHERE risk_level = 'high'
+        """)
+    )).scalar() or 0
+    avg_restoration = (await db.execute(
+        text("SELECT COALESCE(AVG(duration_hours), 3.4) FROM historical_outages")
+    )).scalar() or 3.4
+
+    status_rows = await db.execute(
+        text("SELECT status::text AS status, COUNT(*) AS count FROM outage_reports GROUP BY status")
+    )
+    status_breakdown = [{"status": r.status, "count": r.count} for r in status_rows.fetchall()]
+
+    return {
+        "reports_total": reports_total,
+        "reports_today": reports_today,
+        "reports_24h": reports_24h,
+        "reports_pending": pending,
+        "reports_resolved": resolved,
+        "clusters_active": clusters_active,
+        "tickets_open": tickets_open,
+        "schedules_upcoming": schedules_upcoming,
+        "high_risk_sectors": high_risk,
+        "avg_restoration_h": round(float(avg_restoration), 1),
+        "status_breakdown": status_breakdown,
+    }
 
 
 @router.get("/clusters")

@@ -11,6 +11,7 @@ class Settings(BaseSettings):
     otp_mock_mode: bool = True
     otp_expire_seconds: int = 300
     technician_registration_code: str = ""
+    admin_registration_code: str = "POWERMAP-ADMIN-2024"
     twilio_account_sid: str = ""
     twilio_auth_token: str = ""
     twilio_phone_number: str = ""
@@ -21,9 +22,24 @@ class Settings(BaseSettings):
     ml_artifacts_path: str = str(__import__("pathlib").Path(__file__).resolve().parents[3] / "ml" / "artifacts")
     risk_refresh_hours: int = 6
 
+    seed_on_startup: bool = True
+
     @property
     def cors_origin_list(self) -> list[str]:
-        return [o.strip() for o in self.cors_origins.split(",")]
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    @property
+    def async_database_url(self) -> str:
+        """Normalize provider URLs (e.g. Render's postgres://) to asyncpg driver."""
+        url = self.database_url
+        if url.startswith("postgres://"):
+            url = "postgresql+asyncpg://" + url[len("postgres://"):]
+        elif url.startswith("postgresql://"):
+            url = "postgresql+asyncpg://" + url[len("postgresql://"):]
+        # asyncpg does not accept libpq query params like ?sslmode=require in the URL
+        if "?" in url:
+            url = url.split("?", 1)[0]
+        return url
 
     class Config:
         env_file = ".env"

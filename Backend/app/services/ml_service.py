@@ -17,7 +17,7 @@ _le_district = None
 _le_reason = None
 _metadata = None
 
-RISK_LABELS = {0: "low", 1: "medium", 2: "high", 3: "critical"}
+RISK_LABELS = {0: "low", 1: "medium", 2: "high"}
 LSTM_FEATURES = [
     "time_of_day_hour", "reason_encoded", "is_peak_hour",
     "rainfall_intensity_mm_h", "wind_speed_kmh", "temperature_c", "report_count_6h",
@@ -191,6 +191,33 @@ def predict_risk(features: dict, district: str = "Gasabo", reason: str = "Mainte
 
 
 
+
+
+def predict_risk_severity(features: dict, district: str = "Gasabo", reason: str = "Maintenance") -> float:
+
+    """Continuous risk severity in [0, 1] used to rank sectors against each other.
+
+    Uses the model's class probabilities when available (weighting higher classes
+
+    more heavily), otherwise falls back to the heuristic's normalized score."""
+
+    _load_artifacts()
+
+    if _xgb_risk_model is not None:
+
+        X = features_to_risk_vector(features, district, reason)
+
+        proba = _xgb_risk_model.predict_proba(X)[0]
+
+        # Weight classes: low=0, medium=0.5, high=1.0 (+ critical=1.0 if model has 4).
+
+        weights = [0.0, 0.5, 1.0, 1.0][: len(proba)]
+
+        return float(sum(p * w for p, w in zip(proba, weights)))
+
+    _, score, _ = compute_risk_level(features)
+
+    return float(score)
 
 
 def predict_restoration(features: dict, district: str = "Gasabo", reason: str = "Maintenance") -> float:

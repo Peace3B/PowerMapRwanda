@@ -29,8 +29,7 @@ def compute_risk_level(features: dict) -> tuple[int, float, str]:
         score += 0.5
 
     normalized = min(score / 12.0, 1.0)
-    if score >= 8:
-        return 3, normalized, "critical"
+    # 3-tier risk: low / medium / high
     if score >= 5:
         return 2, normalized, "high"
     if score >= 2:

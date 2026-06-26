@@ -4,40 +4,76 @@ import RwandaMap from '../components/RwandaMap';
 import { mapApi, technician } from '../services/api';
 import { useMapRefresh } from '../hooks/useMapRefresh';
 
+function StatCard({ value, label, icon, variant }) {
+  return (
+    <div className={`stat-card ${variant || ''}`}>
+      {icon && <span className="stat-icon">{icon}</span>}
+      <div className="stat-value">{value}</div>
+      <div className="stat-label">{label}</div>
+    </div>
+  );
+}
+
+function BarList({ items }) {
+  const max = Math.max(1, ...items.map((i) => i.value));
+  return (
+    <div>
+      {items.map((i) => (
+        <div className="bar-row" key={i.label}>
+          <span className="bar-label" title={i.label}>{i.label}</span>
+          <span className="bar-track"><span className="bar-fill" style={{ width: `${(i.value / max) * 100}%` }} /></span>
+          <span className="bar-value">{i.value}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const STATUS_OPTIONS = ['pending', 'verified', 'unverified', 'noise', 'closed'];
+
 export default function TechnicianPage() {
   const { t } = useTranslation();
+  const [overview, setOverview] = useState(null);
   const [tickets, setTickets] = useState([]);
   const [clusters, setClusters] = useState([]);
   const [schedules, setSchedules] = useState([]);
   const [analytics, setAnalytics] = useState(null);
-  const [mapData, setMapData] = useState({ stations: [], heatmap: [], riskZones: [], clusters: [], weather: [] });
-  const [layers, setLayers] = useState({ heatmap: true, risk: true, stations: true, weather: true });
+  const [complaints, setComplaints] = useState([]);
+  const [mapData, setMapData] = useState({ stations: [], riskZones: [], clusters: [], weather: [] });
+  const [layers, setLayers] = useState({ risk: true, stations: true, weather: true });
   const [etaResults, setEtaResults] = useState({});
+  const [tab, setTab] = useState('complaints');
+  const [form, setForm] = useState({
+    title: '', description: '', reason_category: 'Maintenance',
+    scheduled_start: '', scheduled_end: '', affected_districts: '', affected_sectors: '',
+  });
+  const [formMsg, setFormMsg] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
   const load = useCallback(async () => {
-    const [tk, cl, sch, an, s, h, r, c, w] = await Promise.all([
-      technician.tickets(), technician.clusters(), technician.schedules(), technician.analytics(),
-      mapApi.stations(), mapApi.heatmap(), mapApi.riskZones(), mapApi.clusters(), mapApi.weather(),
+    const [ov, tk, cl, sch, an, cp, s, r, c, w] = await Promise.all([
+      technician.overview(), technician.tickets(), technician.clusters(), technician.schedules(),
+      technician.analytics(), technician.complaints(),
+      mapApi.stations(), mapApi.riskZones(), mapApi.clusters(), mapApi.weather(),
     ]);
+    setOverview(ov.data);
     setTickets(tk.data);
     setClusters(cl.data);
     setSchedules(sch.data);
     setAnalytics(an.data);
-    setMapData({ stations: s.data, heatmap: h.data, riskZones: r.data, clusters: c.data, weather: w.data });
+    setComplaints(cp.data);
+    setMapData({ stations: s.data, riskZones: r.data, clusters: c.data, weather: w.data });
   }, []);
 
   useEffect(() => {
     load().catch(console.error);
-    const interval = setInterval(load, 5000);
+    const interval = setInterval(load, 8000);
     return () => clearInterval(interval);
   }, [load]);
 
   useMapRefresh(load);
 
-  const handleAck = async (id) => {
-    await technician.acknowledge(id, 'Acknowledged by technician');
-    load();
-  };
+  const handleAck = async (id) => { await technician.acknowledge(id, 'Acknowledged by technician'); load(); };
 
   const handleClose = async (id, clusterId) => {
     const cluster = clusters.find((c) => c.id === clusterId);
@@ -50,100 +86,194 @@ export default function TechnicianPage() {
     const { data } = await technician.predictEta(clusterId);
     setEtaResults((prev) => ({
       ...prev,
-      [clusterId]: {
-        eta: data.predicted_restoration_hours,
-        cause: data.predicted_cause?.cause,
-        confidence: data.predicted_cause?.confidence,
-      },
+      [clusterId]: { eta: data.predicted_restoration_hours, cause: data.predicted_cause?.cause, confidence: data.predicted_cause?.confidence },
     }));
     load();
   };
 
+  const handleComplaintStatus = async (id, status) => {
+    try {
+      await technician.updateComplaintStatus(id, status);
+      setComplaints((prev) => prev.map((c) => (c.id === id ? { ...c, status } : c)));
+      load();
+    } catch (err) { console.error(err); }
+  };
+
   const toggle = (key) => setLayers((prev) => ({ ...prev, [key]: !prev[key] }));
 
+  const handleCreateSchedule = async (e) => {
+    e.preventDefault();
+    setFormMsg('');
+    if (!form.title.trim() || !form.scheduled_start || !form.scheduled_end) {
+      setFormMsg(t('schedule_missing_fields'));
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const payload = {
+        title: form.title.trim(),
+        description: form.description.trim() || null,
+        reason_category: form.reason_category,
+        scheduled_start: new Date(form.scheduled_start).toISOString(),
+        scheduled_end: new Date(form.scheduled_end).toISOString(),
+        affected_districts: form.affected_districts.split(',').map((d) => d.trim()).filter(Boolean),
+        affected_sectors: form.affected_sectors.split(',').map((d) => d.trim()).filter(Boolean),
+      };
+      const { data } = await technician.createSchedule(payload);
+      setFormMsg(t('schedule_created', { count: data.notified }));
+      setForm({ title: '', description: '', reason_category: 'Maintenance', scheduled_start: '', scheduled_end: '', affected_districts: '', affected_sectors: '' });
+      load();
+    } catch (err) {
+      setFormMsg(err.response?.data?.detail || t('schedule_failed'));
+    }
+    setSubmitting(false);
+  };
+
+  const reasonBars = (analytics?.reason_distribution || []).map((r) => ({ label: r.reason || 'Other', value: r.count }));
+  const districtBars = (analytics?.top_districts || []).slice(0, 8).map((d) => ({ label: d.district, value: d.count }));
+
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: '1fr 400px', height: 'calc(100vh - 48px)' }}>
-      <div style={{ position: 'relative' }}>
-        <div style={{ position: 'absolute', top: 10, right: 10, zIndex: 1000, background: 'white', padding: 8, borderRadius: 8, fontSize: 12 }}>
-          {['heatmap', 'risk', 'stations', 'weather'].map((key) => (
-            <label key={key} style={{ display: 'block' }}>
+    <div className="dash">
+      <div className="dash-map">
+        <div className="map-control">
+          <strong>{t('layers')}</strong>
+          {['risk', 'stations', 'weather'].map((key) => (
+            <label key={key}>
               <input type="checkbox" checked={layers[key]} onChange={() => toggle(key)} /> {t(key)}
             </label>
           ))}
         </div>
-        <RwandaMap {...mapData} showHeatmap={layers.heatmap} showRisk={layers.risk} showStations={layers.stations} showWeather={layers.weather} />
+        <RwandaMap {...mapData} showRisk={layers.risk} showStations={layers.stations} showWeather={layers.weather} />
       </div>
 
-      <div style={{ overflow: 'auto', padding: 16, background: '#fafafa' }}>
+      <div className="dash-side">
         <h2>{t('technician_dashboard')}</h2>
+        <p className="muted" style={{ fontSize: 13, marginBottom: 14 }}>{t('dashboard_subtitle')}</p>
 
-        {analytics && (
-          <div className="card" style={{ marginTop: 12, fontSize: 14 }}>
-            <p>{t('total_reports')}: <strong>{analytics.total_reports}</strong></p>
-            <p>{t('verified_clusters')}: <strong>{analytics.verified_clusters}</strong></p>
-            <p>{t('avg_duration')}: <strong>{analytics.avg_duration_hours.toFixed(1)}h</strong></p>
+        {overview && (
+          <div className="stat-grid">
+            <StatCard value={overview.reports_today} label={t('reports_today')} icon="📨" />
+            <StatCard value={overview.reports_pending} label={t('pending_review')} icon="⏳" variant="is-warn" />
+            <StatCard value={overview.clusters_active} label={t('active_outages')} icon="⚡" variant="is-danger" />
+            <StatCard value={overview.tickets_open} label={t('open_tickets')} icon="🎫" variant="is-info" />
+            <StatCard value={overview.high_risk_sectors} label={t('high_risk_zones')} icon="🔴" variant="is-danger" />
+            <StatCard value={`${overview.avg_restoration_h}h`} label={t('avg_restore')} icon="🛠️" />
           </div>
         )}
 
-        <h3 style={{ marginTop: 16 }}>{t('reg_schedules')}</h3>
-        {schedules.slice(0, 5).map((s) => (
-          <div key={s.id} className="card" style={{ marginTop: 6, fontSize: 12, opacity: s.is_stale ? 0.6 : 1 }}>
-            <strong>{s.reason_category}</strong> — {s.title?.slice(0, 50)}<br />
-            {s.affected_districts?.join(', ')}{s.is_stale ? ` (${t('stale')})` : ''}
-          </div>
-        ))}
+        <div className="card" style={{ marginTop: 16 }}>
+          <div className="section-title" style={{ marginTop: 0 }}>📊 {t('what_happened')}</div>
+          <p className="muted" style={{ fontSize: 12, marginBottom: 10 }}>{t('total_reports')}: <strong>{overview?.reports_total ?? '—'}</strong> · {t('last_24h')}: <strong>{overview?.reports_24h ?? '—'}</strong> · {t('resolved')}: <strong>{overview?.reports_resolved ?? '—'}</strong></p>
+          {reasonBars.length > 0 ? (
+            <>
+              <div className="muted" style={{ fontSize: 12, fontWeight: 700, margin: '8px 0' }}>{t('reason_distribution')}</div>
+              <BarList items={reasonBars} />
+            </>
+          ) : <p className="empty">{t('no_data')}</p>}
+          {districtBars.length > 0 && (
+            <>
+              <div className="muted" style={{ fontSize: 12, fontWeight: 700, margin: '14px 0 8px' }}>{t('top_districts')}</div>
+              <BarList items={districtBars} />
+            </>
+          )}
+        </div>
 
-        <h3 style={{ marginTop: 16 }}>{t('active_clusters')} / {t('tickets')}</h3>
-        {tickets.map((tk) => {
-          const cluster = clusters.find((c) => c.id === tk.cluster_id);
-          const etaInfo = etaResults[tk.cluster_id];
-          const eta = etaInfo?.eta || cluster?.predicted_restoration_hours;
-          const cause = etaInfo?.cause;
-          return (
-            <div key={tk.id} className="card" style={{ marginTop: 8, fontSize: 13 }}>
-              <p><strong>#{tk.id}</strong> — {cluster?.district || 'Unknown'} / {cluster?.sector_name || ''}</p>
-              <p>{t('status')}: <strong>{tk.status}</strong> | {cluster?.cluster_size || 0} reports</p>
-              {cluster?.schedule_match && <p style={{ color: '#1565c0' }}>{t('scheduled_outage')}</p>}
-              {eta && <p>{t('eta')}: <strong>{eta} {t('hours')}</strong></p>}
-              {cause && <p>Predicted cause: <strong>{cause}</strong>{etaInfo?.confidence ? ` (${(etaInfo.confidence * 100).toFixed(0)}%)` : ''}</p>}
-              <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
-                {tk.status === 'open' && (
-                  <button className="btn-secondary" onClick={() => handleAck(tk.id)}>{t('acknowledge')}</button>
-                )}
-                {tk.status !== 'closed' && (
-                  <>
-                    <button className="btn-primary" onClick={() => handleClose(tk.id, tk.cluster_id)}>{t('close_ticket')}</button>
-                    <button className="btn-secondary" onClick={() => handlePredict(tk.cluster_id)}>{t('predict_eta')}</button>
-                  </>
-                )}
-              </div>
-            </div>
-          );
-        })}
+        <div className="tabs">
+          <button className={`tab ${tab === 'complaints' ? 'active' : ''}`} onClick={() => setTab('complaints')}>{t('citizen_complaints')}</button>
+          <button className={`tab ${tab === 'tickets' ? 'active' : ''}`} onClick={() => setTab('tickets')}>{t('tickets')}</button>
+          <button className={`tab ${tab === 'schedules' ? 'active' : ''}`} onClick={() => setTab('schedules')}>{t('reg_schedules')}</button>
+        </div>
 
-        {analytics?.reason_distribution?.length > 0 && (
-          <>
-            <h3 style={{ marginTop: 16 }}>{t('reason_distribution')}</h3>
-            <div className="card" style={{ fontSize: 12 }}>
-              {analytics.reason_distribution.map((r) => (
-                <div key={r.reason} style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
-                  <span>{r.reason}</span>
-                  <strong>{r.count}</strong>
+        {tab === 'complaints' && (
+          <div>
+            {complaints.length === 0 && <p className="empty">{t('no_complaints')}</p>}
+            {complaints.slice(0, 25).map((c) => (
+              <div key={c.id} className="list-card">
+                <div className="spread">
+                  <strong>{c.district || 'Unknown'}{c.sector_name ? ` / ${c.sector_name}` : ''}</strong>
+                  <span className={`status-badge status-${c.status}`}>{t(`status_${c.status}`)}</span>
                 </div>
-              ))}
-            </div>
-          </>
+                <div style={{ fontSize: 13, color: '#444', margin: '6px 0' }}>{c.description || t('no_description')}</div>
+                <div className="spread">
+                  <span className="muted" style={{ fontSize: 12 }}>{new Date(c.reported_at).toLocaleString()}</span>
+                  <select value={c.status} onChange={(e) => handleComplaintStatus(c.id, e.target.value)} style={{ width: 'auto', margin: 0, padding: '6px 8px', fontSize: 12 }}>
+                    {STATUS_OPTIONS.map((st) => <option key={st} value={st}>{t(`status_${st}`)}</option>)}
+                  </select>
+                </div>
+              </div>
+            ))}
+          </div>
         )}
 
-        {analytics?.top_districts && (
-          <>
-            <h3 style={{ marginTop: 16 }}>{t('top_districts')}</h3>
-            <div className="card" style={{ fontSize: 12 }}>
-              {analytics.top_districts.map((d) => (
-                <p key={d.district}>{d.district}: {d.count}</p>
-              ))}
-            </div>
-          </>
+        {tab === 'tickets' && (
+          <div>
+            {tickets.length === 0 && <p className="empty">{t('no_tickets')}</p>}
+            {tickets.map((tk) => {
+              const cluster = clusters.find((c) => c.id === tk.cluster_id);
+              const etaInfo = etaResults[tk.cluster_id];
+              const eta = etaInfo?.eta || cluster?.predicted_restoration_hours;
+              const cause = etaInfo?.cause;
+              return (
+                <div key={tk.id} className="list-card">
+                  <div className="spread">
+                    <strong>#{tk.id} — {cluster?.district || 'Unknown'} / {cluster?.sector_name || ''}</strong>
+                    <span className="status-badge status-pending">{tk.status}</span>
+                  </div>
+                  <div style={{ fontSize: 13, margin: '6px 0' }}>{cluster?.cluster_size || 0} {t('reports')}{cluster?.schedule_match ? ` · ${t('scheduled_outage')}` : ''}</div>
+                  {eta && <div style={{ fontSize: 13 }}>{t('eta')}: <strong>{eta} {t('hours')}</strong></div>}
+                  {cause && <div style={{ fontSize: 13 }}>{t('predicted_cause')}: <strong>{cause}</strong>{etaInfo?.confidence ? ` (${(etaInfo.confidence * 100).toFixed(0)}%)` : ''}</div>}
+                  <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
+                    {tk.status === 'open' && <button className="btn-secondary" onClick={() => handleAck(tk.id)}>{t('acknowledge')}</button>}
+                    {tk.status !== 'closed' && (
+                      <>
+                        <button className="btn-primary" onClick={() => handleClose(tk.id, tk.cluster_id)}>{t('close_ticket')}</button>
+                        <button className="btn-secondary" onClick={() => handlePredict(tk.cluster_id)}>{t('predict_eta')}</button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {tab === 'schedules' && (
+          <div>
+            <form className="card" onSubmit={handleCreateSchedule}>
+              <div className="section-title" style={{ marginTop: 0 }}>🗓️ {t('create_schedule')}</div>
+              <label>{t('schedule_title')}</label>
+              <input value={form.title} onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))} placeholder="Remera substation maintenance" />
+              <label>{t('description')}</label>
+              <input value={form.description} onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))} />
+              <label>{t('reason')}</label>
+              <select value={form.reason_category} onChange={(e) => setForm((f) => ({ ...f, reason_category: e.target.value }))}>
+                {['Maintenance', 'Extension', 'Construction', 'Upgrading', 'Relocation', 'Stringing', 'Black Start Test', 'Other'].map((r) => <option key={r} value={r}>{r}</option>)}
+              </select>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <div><label>{t('start')}</label><input type="datetime-local" value={form.scheduled_start} onChange={(e) => setForm((f) => ({ ...f, scheduled_start: e.target.value }))} /></div>
+                <div><label>{t('end')}</label><input type="datetime-local" value={form.scheduled_end} onChange={(e) => setForm((f) => ({ ...f, scheduled_end: e.target.value }))} /></div>
+              </div>
+              <label>{t('affected_districts')}</label>
+              <input value={form.affected_districts} onChange={(e) => setForm((f) => ({ ...f, affected_districts: e.target.value }))} placeholder="Gasabo, Kicukiro" />
+              <label>{t('affected_sectors')}</label>
+              <input value={form.affected_sectors} onChange={(e) => setForm((f) => ({ ...f, affected_sectors: e.target.value }))} placeholder="Remera, Kimironko" />
+              <button className="btn-primary auth-full-btn" type="submit" disabled={submitting} style={{ marginTop: 6 }}>{t('create_schedule')}</button>
+              {formMsg && <p style={{ marginTop: 8, color: 'var(--brand)', fontSize: 13 }}>{formMsg}</p>}
+            </form>
+
+            <div className="section-title">📋 {t('reg_schedules')}</div>
+            {schedules.length === 0 && <p className="empty">{t('no_upcoming')}</p>}
+            {schedules.slice(0, 10).map((s) => (
+              <div key={s.id} className="list-card" style={{ opacity: s.is_stale ? 0.6 : 1 }}>
+                <div className="spread"><strong>{s.title?.slice(0, 60)}</strong><span className="pill pill-future">{s.reason_category}</span></div>
+                <div style={{ fontSize: 12, color: '#555', marginTop: 4 }}>
+                  {s.scheduled_start && new Date(s.scheduled_start).toLocaleString()}
+                  {s.scheduled_end ? ` → ${new Date(s.scheduled_end).toLocaleString()}` : ''}
+                </div>
+                <div style={{ fontSize: 12, marginTop: 4 }}>{s.affected_districts?.join(', ')}{s.is_stale ? ` (${t('stale')})` : ''}</div>
+              </div>
+            ))}
+          </div>
         )}
       </div>
     </div>
