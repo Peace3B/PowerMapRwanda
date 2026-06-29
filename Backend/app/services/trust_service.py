@@ -53,9 +53,14 @@ async def check_schedule_match(db: AsyncSession, lat: float, lon: float) -> bool
 
 
 async def run_trust_validation(db: AsyncSession, eps_km: float = 2.0, min_samples: int = 2) -> dict:
+    # Reports that are not yet corroborated by nearby reports stay "pending"
+    # (the "noise" status has been removed from the product). Migrate any legacy
+    # noise rows back to pending so they can be re-clustered.
+    await db.execute(text("UPDATE outage_reports SET status = 'pending' WHERE status = 'noise'"))
+
     coords = await get_report_coords(db)
     if not coords:
-        return {"clusters_created": 0, "verified": 0, "unverified": 0, "noise": 0}
+        return {"clusters_created": 0, "verified": 0, "unverified": 0, "pending": 0}
 
     ids = [c[0] for c in coords]
     points = np.array([[c[1], c[2]] for c in coords])
@@ -66,7 +71,7 @@ async def run_trust_validation(db: AsyncSession, eps_km: float = 2.0, min_sample
     dbscan = DBSCAN(eps=eps_rad, min_samples=min_samples, metric="haversine")
     labels = dbscan.fit_predict(coords_rad)
 
-    stats = {"clusters_created": 0, "verified": 0, "unverified": 0, "noise": 0}
+    stats = {"clusters_created": 0, "verified": 0, "unverified": 0, "pending": 0}
     unique_labels = set(labels)
 
     for label in unique_labels:
@@ -75,12 +80,8 @@ async def run_trust_validation(db: AsyncSession, eps_km: float = 2.0, min_sample
         cluster_points = points[mask]
 
         if label == -1:
-            for report_id in cluster_ids:
-                await db.execute(
-                    text("UPDATE outage_reports SET status = 'noise' WHERE id = :id"),
-                    {"id": report_id},
-                )
-            stats["noise"] += len(cluster_ids)
+            # Outliers remain pending until enough nearby reports corroborate them.
+            stats["pending"] += len(cluster_ids)
             continue
 
         centroid_lat = float(cluster_points[:, 0].mean())

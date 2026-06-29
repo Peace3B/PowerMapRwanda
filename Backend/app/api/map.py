@@ -87,14 +87,18 @@ async def get_active_clusters(db: AsyncSession = Depends(get_db)):
 
 @router.get("/weather-overlay")
 async def get_weather_overlay(db: AsyncSession = Depends(get_db)):
+    # Latest reading per sector. Using a global MAX(timestamp) returns only the
+    # single most-recent row (one dot on the map), so we take the newest row for
+    # each sector instead — giving full weather coverage across Rwanda.
     result = await db.execute(
         text("""
-            SELECT s.sector_code, s.district, s.centroid_lat AS lat, s.centroid_lon AS lon,
+            SELECT DISTINCT ON (w.sector_id)
+                   s.sector_code, s.district, s.centroid_lat AS lat, s.centroid_lon AS lon,
                    w.rainfall_intensity_mm_h, w.lightning_probability,
                    w.wind_speed_kmh, w.temperature_c
             FROM synthetic_weather w
             JOIN sectors s ON s.id = w.sector_id
-            WHERE w.timestamp = (SELECT MAX(timestamp) FROM synthetic_weather)
+            ORDER BY w.sector_id, w.timestamp DESC
             LIMIT 500
         """)
     )

@@ -38,12 +38,13 @@ export default function Layout() {
           {role && <span className={`nav-role nav-role-${role}`}>{t(role)}</span>}
         </div>
         <div className="nav-right">
-          <Link to="/">{t('map')}</Link>
-          {role === 'citizen' && <Link to="/report">{t('report_outage')}</Link>}
+          {role === 'citizen'
+            ? <Link to="/report">{t('report_outage')}</Link>
+            : <Link to="/">{t('map')}</Link>}
           <Link to="/schedules">{t('reg_schedules')}</Link>
-          {role === 'admin' && <Link to="/leaderboard">{t('leaderboard')}</Link>}
+          {role === 'technician' && <Link to="/leaderboard">{t('leaderboard')}</Link>}
           <Link to="/profile">{t('profile')}</Link>
-          {(role === 'technician' || role === 'admin') && (
+          {role === 'technician' && (
             <Link to="/technician">{t('technician_dashboard')}</Link>
           )}
           <button type="button" className="nav-btn" onClick={toggleLang}>

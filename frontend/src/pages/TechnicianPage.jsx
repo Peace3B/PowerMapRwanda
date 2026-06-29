@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import RwandaMap from '../components/RwandaMap';
-import { mapApi, technician } from '../services/api';
+import { engagement, mapApi, technician } from '../services/api';
 import { useMapRefresh } from '../hooks/useMapRefresh';
 
 function StatCard({ value, label, icon, variant }) {
@@ -29,7 +29,7 @@ function BarList({ items }) {
   );
 }
 
-const STATUS_OPTIONS = ['pending', 'verified', 'unverified', 'noise', 'closed'];
+const STATUS_OPTIONS = ['pending', 'verified', 'unverified', 'closed'];
 
 export default function TechnicianPage() {
   const { t } = useTranslation();
@@ -39,6 +39,8 @@ export default function TechnicianPage() {
   const [schedules, setSchedules] = useState([]);
   const [analytics, setAnalytics] = useState(null);
   const [complaints, setComplaints] = useState([]);
+  const [leaders, setLeaders] = useState([]);
+  const [districtLeaders, setDistrictLeaders] = useState([]);
   const [mapData, setMapData] = useState({ stations: [], riskZones: [], clusters: [], weather: [] });
   const [layers, setLayers] = useState({ risk: true, stations: true, weather: true });
   const [etaResults, setEtaResults] = useState({});
@@ -51,9 +53,10 @@ export default function TechnicianPage() {
   const [submitting, setSubmitting] = useState(false);
 
   const load = useCallback(async () => {
-    const [ov, tk, cl, sch, an, cp, s, r, c, w] = await Promise.all([
+    const [ov, tk, cl, sch, an, cp, lb, dlb, s, r, c, w] = await Promise.all([
       technician.overview(), technician.tickets(), technician.clusters(), technician.schedules(),
       technician.analytics(), technician.complaints(),
+      engagement.leaderboard(), engagement.districtLeaderboard(),
       mapApi.stations(), mapApi.riskZones(), mapApi.clusters(), mapApi.weather(),
     ]);
     setOverview(ov.data);
@@ -62,6 +65,8 @@ export default function TechnicianPage() {
     setSchedules(sch.data);
     setAnalytics(an.data);
     setComplaints(cp.data);
+    setLeaders(lb.data);
+    setDistrictLeaders(dlb.data);
     setMapData({ stations: s.data, riskZones: r.data, clusters: c.data, weather: w.data });
   }, []);
 
@@ -182,6 +187,7 @@ export default function TechnicianPage() {
           <button className={`tab ${tab === 'complaints' ? 'active' : ''}`} onClick={() => setTab('complaints')}>{t('citizen_complaints')}</button>
           <button className={`tab ${tab === 'tickets' ? 'active' : ''}`} onClick={() => setTab('tickets')}>{t('tickets')}</button>
           <button className={`tab ${tab === 'schedules' ? 'active' : ''}`} onClick={() => setTab('schedules')}>{t('reg_schedules')}</button>
+          <button className={`tab ${tab === 'leaderboard' ? 'active' : ''}`} onClick={() => setTab('leaderboard')}>{t('leaderboard')}</button>
         </div>
 
         {tab === 'complaints' && (
@@ -273,6 +279,54 @@ export default function TechnicianPage() {
                 <div style={{ fontSize: 12, marginTop: 4 }}>{s.affected_districts?.join(', ')}{s.is_stale ? ` (${t('stale')})` : ''}</div>
               </div>
             ))}
+          </div>
+        )}
+
+        {tab === 'leaderboard' && (
+          <div>
+            <div className="section-title" style={{ marginTop: 0 }}>🏆 {t('citizens')}</div>
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>{t('name')}</th>
+                  <th>{t('district')}</th>
+                  <th style={{ textAlign: 'right' }}>{t('points')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {leaders.length === 0 && <tr><td colSpan={4} className="empty">{t('no_data')}</td></tr>}
+                {leaders.map((e) => (
+                  <tr key={e.rank}>
+                    <td>{e.rank === 1 ? '🥇' : e.rank === 2 ? '🥈' : e.rank === 3 ? '🥉' : e.rank}</td>
+                    <td>{e.display_name || 'Anonymous'}</td>
+                    <td>{e.district}</td>
+                    <td style={{ textAlign: 'right', fontWeight: 700 }}>{e.points}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+
+            <div className="section-title">📍 {t('districts')}</div>
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>{t('district')}</th>
+                  <th style={{ textAlign: 'right' }}>{t('points')}</th>
+                  <th style={{ textAlign: 'right' }}>{t('reports')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {districtLeaders.length === 0 && <tr><td colSpan={3} className="empty">{t('no_data')}</td></tr>}
+                {districtLeaders.map((e) => (
+                  <tr key={e.district}>
+                    <td>{e.district}</td>
+                    <td style={{ textAlign: 'right', fontWeight: 700 }}>{e.total_points}</td>
+                    <td style={{ textAlign: 'right' }}>{e.report_count}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         )}
       </div>

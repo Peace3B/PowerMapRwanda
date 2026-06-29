@@ -44,10 +44,6 @@ export default function WelcomePage() {
           signupTo="/auth/technician/signup"
         />
       </div>
-
-      <p className="auth-switch" style={{ marginTop: 24 }}>
-        <Link to="/auth/admin/login">🛡️ {t('admin_access')}</Link>
-      </p>
     </div>
   );
 }

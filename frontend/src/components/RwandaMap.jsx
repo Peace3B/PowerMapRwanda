@@ -1,19 +1,22 @@
 import { useRef } from 'react';
-import { MapContainer, TileLayer, CircleMarker, Popup, Marker } from 'react-leaflet';
+import { MapContainer, TileLayer, CircleMarker, Popup, Marker, Polygon } from 'react-leaflet';
 import L from 'leaflet';
+import { maskPositions, rwandaRings, rwandaBounds } from './rwandaBoundary';
 
-const RWANDA_CENTER = [-1.94, 29.87];
-// Rwanda bounding box (with a little padding) so the map can't pan to other countries.
-const RWANDA_BOUNDS = [
-  [-2.92, 28.75], // south-west
-  [-0.95, 31.05], // north-east
-];
 const RISK_COLORS = { low: '#2e7d32', medium: '#fbc02d', high: '#e53935' };
+const STATION_COLORS = { generation: '#1565c0', transmission: '#7b1fa2', distribution: '#2e7d32' };
+
+// Pad the national bounds slightly so the border isn't flush against the frame.
+const PAD = 0.15;
+const MAX_BOUNDS = [
+  [rwandaBounds[0][0] - PAD, rwandaBounds[0][1] - PAD],
+  [rwandaBounds[1][0] + PAD, rwandaBounds[1][1] + PAD],
+];
 
 const stationIcon = (type) =>
   L.divIcon({
     className: '',
-    html: `<div style="width:12px;height:12px;border-radius:50%;background:${type === 'generation' ? '#1565c0' : type === 'transmission' ? '#7b1fa2' : '#2e7d32'};border:2px solid white;box-shadow:0 1px 3px rgba(0,0,0,0.4)"></div>`,
+    html: `<div style="width:12px;height:12px;border-radius:50%;background:${STATION_COLORS[type] || '#2e7d32'};border:2px solid white;box-shadow:0 1px 3px rgba(0,0,0,0.4)"></div>`,
     iconSize: [12, 12],
   });
 
@@ -30,21 +33,44 @@ const userIcon = L.divIcon({
   iconSize: [16, 16],
 });
 
-function RiskLegend() {
-  const items = [
-    [RISK_COLORS.low, 'Low risk'],
-    [RISK_COLORS.medium, 'Medium risk'],
-    [RISK_COLORS.high, 'High risk'],
-  ];
+function LegendSwatch({ color, label, circle = true }) {
   return (
-    <div style={{ position: 'absolute', bottom: 18, left: 10, zIndex: 1000, background: 'white', padding: '8px 10px', borderRadius: 8, boxShadow: '0 2px 8px rgba(0,0,0,0.15)', fontSize: 12 }}>
-      <strong>Risk zones</strong>
-      {items.map(([color, label]) => (
-        <div key={label} style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4 }}>
-          <span style={{ width: 12, height: 12, borderRadius: '50%', background: color, display: 'inline-block' }} />
-          {label}
+    <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4 }}>
+      <span style={{ width: 12, height: 12, borderRadius: circle ? '50%' : 2, background: color, display: 'inline-block', border: '1px solid rgba(0,0,0,0.15)' }} />
+      {label}
+    </div>
+  );
+}
+
+function MapLegend({ showRisk, showStations, showWeather }) {
+  if (!showRisk && !showStations && !showWeather) return null;
+  return (
+    <div style={{ position: 'absolute', bottom: 18, left: 10, zIndex: 1000, background: 'white', padding: '10px 12px', borderRadius: 8, boxShadow: '0 2px 8px rgba(0,0,0,0.15)', fontSize: 12, maxWidth: 180 }}>
+      {showRisk && (
+        <div style={{ marginBottom: showStations || showWeather ? 10 : 0 }}>
+          <strong>Risk zones</strong>
+          <LegendSwatch color={RISK_COLORS.low} label="Low risk" />
+          <LegendSwatch color={RISK_COLORS.medium} label="Medium risk" />
+          <LegendSwatch color={RISK_COLORS.high} label="High risk" />
         </div>
-      ))}
+      )}
+      {showStations && (
+        <div style={{ marginBottom: showWeather ? 10 : 0 }}>
+          <strong>REG stations</strong>
+          <LegendSwatch color={STATION_COLORS.generation} label="Generation" />
+          <LegendSwatch color={STATION_COLORS.transmission} label="Transmission" />
+          <LegendSwatch color={STATION_COLORS.distribution} label="Distribution" />
+        </div>
+      )}
+      {showWeather && (
+        <div>
+          <strong>Weather (rainfall)</strong>
+          <LegendSwatch color="#1565c0" label="Heavy (>5 mm/h)" />
+          <LegendSwatch color="#42a5f5" label="Moderate (2–5)" />
+          <LegendSwatch color="#90caf9" label="Light (0.5–2)" />
+          <LegendSwatch color="#e3f2fd" label="Dry (<0.5)" />
+        </div>
+      )}
     </div>
   );
 }
@@ -59,11 +85,10 @@ export default function RwandaMap({
   return (
     <div style={{ position: 'relative', height: '100%' }}>
       <MapContainer
-        center={RWANDA_CENTER}
-        zoom={8}
-        minZoom={8}
+        bounds={rwandaBounds}
+        minZoom={7}
         maxZoom={16}
-        maxBounds={RWANDA_BOUNDS}
+        maxBounds={MAX_BOUNDS}
         maxBoundsViscosity={1.0}
         className="map-container"
         ref={mapRef}
@@ -71,8 +96,19 @@ export default function RwandaMap({
         <TileLayer
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
           attribution="&copy; OpenStreetMap"
-          bounds={RWANDA_BOUNDS}
           noWrap
+        />
+
+        {/* Mask everything outside Rwanda, then trace the national border. */}
+        <Polygon
+          positions={maskPositions}
+          pathOptions={{ stroke: false, fillColor: '#dde6ee', fillOpacity: 0.95 }}
+          interactive={false}
+        />
+        <Polygon
+          positions={rwandaRings}
+          pathOptions={{ color: '#1a5f2a', weight: 2, fill: false }}
+          interactive={false}
         />
 
         {userLocation && (
@@ -80,15 +116,6 @@ export default function RwandaMap({
             <Popup><strong>Your location</strong></Popup>
           </Marker>
         )}
-
-        {showStations && stations.map((s) => (
-          <Marker key={s.id} position={[s.latitude, s.longitude]} icon={stationIcon(s.station_type)}>
-            <Popup>
-              <strong>{s.name}</strong><br />
-              {s.station_type}{s.capacity_mw ? ` — ${s.capacity_mw} MW` : ''}
-            </Popup>
-          </Marker>
-        ))}
 
         {showWeather && weather.map((w, i) => (
           <CircleMarker
@@ -141,8 +168,17 @@ export default function RwandaMap({
             </Popup>
           </CircleMarker>
         ))}
+
+        {showStations && stations.map((s) => (
+          <Marker key={s.id} position={[s.latitude, s.longitude]} icon={stationIcon(s.station_type)}>
+            <Popup>
+              <strong>{s.name}</strong><br />
+              {s.station_type}{s.capacity_mw ? ` — ${s.capacity_mw} MW` : ''}
+            </Popup>
+          </Marker>
+        ))}
       </MapContainer>
-      {showRisk && <RiskLegend />}
+      <MapLegend showRisk={showRisk} showStations={showStations} showWeather={showWeather} />
     </div>
   );
 }

@@ -9,7 +9,6 @@ export default function AuthPage() {
   const navigate = useNavigate();
   const { role, mode } = useParams();
   const isCitizen = role === 'citizen';
-  const isAdmin = role === 'admin';
   const isSignup = mode === 'signup';
 
   const [phone, setPhone] = useState('+250');
@@ -24,7 +23,7 @@ export default function AuthPage() {
   const { location, error: geoError, loading: geoLoading, getLocation } = useGeolocation();
 
   const roleLabel = t(role);
-  const authHint = isCitizen ? t('citizen_auth_hint') : isAdmin ? t('admin_auth_hint') : t('technician_auth_hint');
+  const authHint = isCitizen ? t('citizen_auth_hint') : t('technician_auth_hint');
   const modeLabel = isSignup ? t('create_account') : t('sign_in');
 
   const resolveLocation = async () => {
@@ -115,7 +114,7 @@ export default function AuthPage() {
         localStorage.setItem('homeLat', String(location.latitude));
         localStorage.setItem('homeLon', String(location.longitude));
       }
-      navigate((data.role === 'technician' || data.role === 'admin') ? '/technician' : '/');
+      navigate(data.role === 'technician' ? '/technician' : '/');
     } catch (e) {
       let msg = e.response?.data?.detail || e.message || t('login_failed');
       if (e.message === 'Network Error') msg = t('network_error');
@@ -214,11 +213,11 @@ export default function AuthPage() {
 
             {!isCitizen && (
               <>
-                <label>{isAdmin ? t('admin_code_required') : t('reg_code_optional')}</label>
+                <label>{t('reg_code_optional')}</label>
                 <input
                   value={registrationCode}
                   onChange={(e) => setRegistrationCode(e.target.value)}
-                  placeholder={isAdmin ? t('admin_code_placeholder') : t('reg_code_placeholder')}
+                  placeholder={t('reg_code_placeholder')}
                 />
               </>
             )}

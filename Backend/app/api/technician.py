@@ -69,7 +69,7 @@ async def create_schedule(
     return {"id": schedule.id, "notified": notified}
 
 
-_ALLOWED_REPORT_STATUS = {"pending", "verified", "unverified", "noise", "closed"}
+_ALLOWED_REPORT_STATUS = {"pending", "verified", "unverified", "closed"}
 
 
 @router.patch("/complaints/{report_id}/status", response_model=ComplaintResponse)

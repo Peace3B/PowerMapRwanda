@@ -154,16 +154,12 @@ async def verify_otp(
     if is_new_user:
         if not display_name or not display_name.strip():
             raise ValueError("Display name is required for new accounts")
-        if role not in ("citizen", "technician", "admin"):
-            raise ValueError("Account type must be citizen, technician or admin")
+        if role not in ("citizen", "technician"):
+            raise ValueError("Account type must be citizen or technician")
 
         if role == "technician" and settings.technician_registration_code:
             if registration_code != settings.technician_registration_code:
                 raise ValueError("Invalid technician registration code")
-
-        if role == "admin":
-            if registration_code != settings.admin_registration_code:
-                raise ValueError("Invalid admin registration code")
 
         resolved_district = district
         if role == "citizen":

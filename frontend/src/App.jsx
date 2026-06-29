@@ -19,16 +19,15 @@ function TechnicianRoute({ children }) {
   const token = localStorage.getItem('token');
   const role = localStorage.getItem('role');
   if (!token) return <Navigate to="/welcome" />;
-  if (role !== 'technician' && role !== 'admin') return <Navigate to="/" />;
+  if (role !== 'technician') return <Navigate to="/" />;
   return children;
 }
 
-function AdminRoute({ children }) {
-  const token = localStorage.getItem('token');
+// The map is a technician tool. Citizens land on the report page instead.
+function HomeRoute() {
   const role = localStorage.getItem('role');
-  if (!token) return <Navigate to="/welcome" />;
-  if (role !== 'admin') return <Navigate to="/" />;
-  return children;
+  if (role === 'citizen') return <Navigate to="/report" replace />;
+  return <MapPage />;
 }
 
 export default function App() {
@@ -38,11 +37,11 @@ export default function App() {
       <Route path="/welcome" element={<WelcomePage />} />
       <Route path="/auth/:role/:mode" element={<AuthPage />} />
       <Route path="/" element={<PrivateRoute><Layout /></PrivateRoute>}>
-        <Route index element={<MapPage />} />
+        <Route index element={<HomeRoute />} />
         <Route path="report" element={<ReportPage />} />
         <Route path="profile" element={<ProfilePage />} />
         <Route path="schedules" element={<SchedulesPage />} />
-        <Route path="leaderboard" element={<AdminRoute><LeaderboardPage /></AdminRoute>} />
+        <Route path="leaderboard" element={<TechnicianRoute><LeaderboardPage /></TechnicianRoute>} />
         <Route path="technician" element={<TechnicianRoute><TechnicianPage /></TechnicianRoute>} />
       </Route>
     </Routes>
