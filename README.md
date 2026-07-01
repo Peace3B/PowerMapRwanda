@@ -232,15 +232,6 @@ Final capstone/
 3. **Phase 3:** Twilio SMS integration, push notifications (Firebase)
 4. **Phase 4:** Production deployment, monthly model retraining pipeline
 
----
-
-## Capstone Document Formatting
-
-For your written report, use:
-- Font: **Times New Roman**, size **12**
-- Alignment: **Justified**
-- Line spacing: **1.5**
-- Citations: **APA style**
 
 ---
 
