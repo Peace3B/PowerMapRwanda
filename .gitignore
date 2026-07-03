@@ -16,3 +16,6 @@ env/
 
 # Vercel / local env
 .vercel/
+.env
+backend/.env
+Backend/.env
