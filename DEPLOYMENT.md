@@ -1,4 +1,4 @@
-# Deploying PowerMap Rwanda
+
 
 - **Backend (FastAPI) + PostgreSQL** → Render
 - **Frontend (React PWA)** → Vercel
