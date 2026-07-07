@@ -19,7 +19,15 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:5173,http://localhost:5174,http://localhost:5175,http://localhost:3000"
     reg_schedule_url: str = "https://www.reg.rw/updates/power-outages"
     scraper_interval_hours: int = 24
-    ml_artifacts_path: str = str(__import__("pathlib").Path(__file__).resolve().parents[3] / "ml" / "artifacts")
+    ml_artifacts_path: str = str(
+        next(
+            (p for p in (
+                __import__("pathlib").Path(__file__).resolve().parents[3] / name / "artifacts"
+                for name in ("ML", "ml")
+            ) if p.exists()),
+            __import__("pathlib").Path(__file__).resolve().parents[3] / "ML" / "artifacts",
+        )
+    )
     risk_refresh_hours: int = 6
 
     seed_on_startup: bool = True

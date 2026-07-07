@@ -151,7 +151,7 @@ async def refresh_all_sector_risks(db: AsyncSession) -> int:
     if high_cut <= low_cut:
         high_cut = low_cut + 1e-6
 
-    model_version = "xgboost_risk_v1" if models_loaded()["xgboost_risk"] else "heuristic_v1"
+    model_version = "hmm_no_reg_v1" if models_loaded().get("hmm_no_reg") else "heuristic_v1"
 
     # Pass 2: persist each sector's tier + score.
     for c in computed:
