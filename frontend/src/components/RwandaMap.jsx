@@ -1,12 +1,12 @@
 import { useRef } from 'react';
+import { useTranslation } from 'react-i18next';
 import { MapContainer, TileLayer, CircleMarker, Popup, Marker, Polygon } from 'react-leaflet';
 import L from 'leaflet';
 import { maskPositions, rwandaRings, rwandaBounds } from './rwandaBoundary';
 
-const RISK_COLORS = { low: '#2e7d32', medium: '#fbc02d', high: '#e53935' };
+const RISK_COLORS = { low: '#2e7d32', medium: '#fbc02d', high: '#e53935', critical: '#b71c1c' };
 const STATION_COLORS = { generation: '#1565c0', transmission: '#7b1fa2', distribution: '#2e7d32' };
 
-// Pad the national bounds slightly so the border isn't flush against the frame.
 const PAD = 0.15;
 const MAX_BOUNDS = [
   [rwandaBounds[0][0] - PAD, rwandaBounds[0][1] - PAD],
@@ -21,10 +21,17 @@ const stationIcon = (type) =>
   });
 
 function weatherColor(rainfall) {
-  if (rainfall > 5) return '#1565c0';
-  if (rainfall > 2) return '#42a5f5';
-  if (rainfall > 0.5) return '#90caf9';
+  const r = Number(rainfall) || 0;
+  if (r > 5) return '#1565c0';
+  if (r > 2) return '#42a5f5';
+  if (r > 0.5) return '#90caf9';
   return '#e3f2fd';
+}
+
+function riskRadius(level) {
+  if (level === 'high' || level === 'critical') return 22;
+  if (level === 'medium') return 16;
+  return 12;
 }
 
 const userIcon = L.divIcon({
@@ -33,42 +40,52 @@ const userIcon = L.divIcon({
   iconSize: [16, 16],
 });
 
-function LegendSwatch({ color, label, circle = true }) {
+function LegendSwatch({ color, label, circle = true, ring = false }) {
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4 }}>
-      <span style={{ width: 12, height: 12, borderRadius: circle ? '50%' : 2, background: color, display: 'inline-block', border: '1px solid rgba(0,0,0,0.15)' }} />
+    <div className="map-legend-row">
+      <span
+        className={`map-legend-swatch${ring ? ' is-ring' : ''}`}
+        style={{ background: color, borderColor: ring ? color : 'rgba(0,0,0,0.15)' }}
+      />
       {label}
     </div>
   );
 }
 
-function MapLegend({ showRisk, showStations, showWeather }) {
-  if (!showRisk && !showStations && !showWeather) return null;
+function MapLegend({ showRisk, showStations, showWeather, showClusters, t }) {
+  if (!showRisk && !showStations && !showWeather && !showClusters) return null;
   return (
-    <div style={{ position: 'absolute', bottom: 18, left: 10, zIndex: 1000, background: 'white', padding: '10px 12px', borderRadius: 8, boxShadow: '0 2px 8px rgba(0,0,0,0.15)', fontSize: 12, maxWidth: 180 }}>
+    <div className="map-legend">
       {showRisk && (
-        <div style={{ marginBottom: showStations || showWeather ? 10 : 0 }}>
-          <strong>Risk zones</strong>
-          <LegendSwatch color={RISK_COLORS.low} label="Low risk" />
-          <LegendSwatch color={RISK_COLORS.medium} label="Medium risk" />
-          <LegendSwatch color={RISK_COLORS.high} label="High risk" />
-        </div>
-      )}
-      {showStations && (
-        <div style={{ marginBottom: showWeather ? 10 : 0 }}>
-          <strong>REG stations</strong>
-          <LegendSwatch color={STATION_COLORS.generation} label="Generation" />
-          <LegendSwatch color={STATION_COLORS.transmission} label="Transmission" />
-          <LegendSwatch color={STATION_COLORS.distribution} label="Distribution" />
+        <div className="map-legend-section">
+          <strong>{t('legend_risk_zones')}</strong>
+          <LegendSwatch color={RISK_COLORS.low} label={t('legend_low_risk')} />
+          <LegendSwatch color={RISK_COLORS.medium} label={t('legend_medium_risk')} />
+          <LegendSwatch color={RISK_COLORS.high} label={t('legend_high_risk')} ring />
         </div>
       )}
       {showWeather && (
-        <div>
-          <strong>Weather (rainfall)</strong>
-          <LegendSwatch color="#1565c0" label="Heavy (>5 mm/h)" />
-          <LegendSwatch color="#42a5f5" label="Moderate (2–5)" />
-          <LegendSwatch color="#90caf9" label="Light (0.5–2)" />
-          <LegendSwatch color="#e3f2fd" label="Dry (<0.5)" />
+        <div className="map-legend-section">
+          <strong>{t('legend_weather')}</strong>
+          <LegendSwatch color="#1565c0" label={t('legend_rain_heavy')} />
+          <LegendSwatch color="#42a5f5" label={t('legend_rain_moderate')} />
+          <LegendSwatch color="#90caf9" label={t('legend_rain_light')} />
+          <LegendSwatch color="#e3f2fd" label={t('legend_rain_dry')} />
+        </div>
+      )}
+      {showStations && (
+        <div className="map-legend-section">
+          <strong>{t('legend_stations')}</strong>
+          <LegendSwatch color={STATION_COLORS.generation} label={t('legend_generation')} />
+          <LegendSwatch color={STATION_COLORS.transmission} label={t('legend_transmission')} />
+          <LegendSwatch color={STATION_COLORS.distribution} label={t('legend_distribution')} />
+        </div>
+      )}
+      {showClusters && (
+        <div className="map-legend-section">
+          <strong>{t('legend_outages')}</strong>
+          <LegendSwatch color="#c62828" label={t('legend_verified_outage')} />
+          <LegendSwatch color="#ff9800" label={t('legend_pending_outage')} />
         </div>
       )}
     </div>
@@ -78,9 +95,11 @@ function MapLegend({ showRisk, showStations, showWeather }) {
 export default function RwandaMap({
   stations = [], riskZones = [], clusters = [], weather = [],
   userLocation = null,
-  showRisk = true, showStations = true, showWeather = false,
+  showRisk = true, showStations = true, showWeather = true,
 }) {
+  const { t } = useTranslation();
   const mapRef = useRef(null);
+  const highRiskZones = riskZones.filter((z) => z.risk_level === 'high' || z.risk_level === 'critical');
 
   return (
     <div style={{ position: 'relative', height: '100%' }}>
@@ -99,7 +118,6 @@ export default function RwandaMap({
           noWrap
         />
 
-        {/* Mask everything outside Rwanda, then trace the national border. */}
         <Polygon
           positions={maskPositions}
           pathOptions={{ stroke: false, fillColor: '#dde6ee', fillOpacity: 0.95 }}
@@ -113,42 +131,40 @@ export default function RwandaMap({
 
         {userLocation && (
           <Marker position={[userLocation.latitude, userLocation.longitude]} icon={userIcon}>
-            <Popup><strong>Your location</strong></Popup>
+            <Popup><strong>{t('your_location')}</strong></Popup>
           </Marker>
         )}
 
-        {showWeather && weather.map((w, i) => (
+        {showRisk && highRiskZones.map((z) => (
           <CircleMarker
-            key={`w-${i}`}
-            center={[w.lat, w.lon]}
-            radius={6}
-            pathOptions={{ color: weatherColor(w.rainfall_intensity_mm_h), fillColor: weatherColor(w.rainfall_intensity_mm_h), fillOpacity: 0.6 }}
-          >
-            <Popup>
-              {w.district}<br />
-              Rain: {w.rainfall_intensity_mm_h?.toFixed(1)} mm/h<br />
-              Lightning: {(w.lightning_probability * 100)?.toFixed(0)}%<br />
-              Wind: {w.wind_speed_kmh?.toFixed(0)} km/h<br />
-              Temp: {w.temperature_c?.toFixed(1)}°C
-            </Popup>
-          </CircleMarker>
+            key={`hi-${z.sector_id}`}
+            center={[z.latitude, z.longitude]}
+            radius={30}
+            pathOptions={{
+              color: '#b71c1c',
+              weight: 2,
+              fillColor: RISK_COLORS.high,
+              fillOpacity: 0.18,
+              dashArray: '6 4',
+            }}
+          />
         ))}
 
         {showRisk && riskZones.map((z) => (
           <CircleMarker
             key={z.sector_id}
             center={[z.latitude, z.longitude]}
-            radius={14}
+            radius={riskRadius(z.risk_level)}
             pathOptions={{
-              color: '#ffffff',
-              weight: 2,
+              color: z.risk_level === 'high' || z.risk_level === 'critical' ? '#b71c1c' : '#ffffff',
+              weight: z.risk_level === 'high' || z.risk_level === 'critical' ? 3 : 2,
               fillColor: RISK_COLORS[z.risk_level] || '#999',
-              fillOpacity: 0.85,
+              fillOpacity: z.risk_level === 'high' || z.risk_level === 'critical' ? 0.72 : 0.55,
             }}
           >
             <Popup>
               <strong>{z.sector_name}</strong> ({z.district})<br />
-              Risk: <span className={`risk-${z.risk_level}`}>{z.risk_level}</span>
+              {t('risk')}: <span className={`risk-${z.risk_level}`}>{z.risk_level}</span>
               {z.risk_score != null && ` — ${(z.risk_score * 100).toFixed(0)}%`}
             </Popup>
           </CircleMarker>
@@ -163,8 +179,31 @@ export default function RwandaMap({
           >
             <Popup>
               Cluster #{c.id} — {c.cluster_size} reports<br />
-              {c.status}{c.schedule_match ? ' (scheduled)' : ''}<br />
-              {c.predicted_restoration_hours && `ETA: ${c.predicted_restoration_hours}h`}
+              {c.status}{c.schedule_match ? ` (${t('scheduled_outage')})` : ''}<br />
+              {c.predicted_restoration_hours && `${t('eta')}: ${c.predicted_restoration_hours}${t('hours')}`}
+            </Popup>
+          </CircleMarker>
+        ))}
+
+        {showWeather && weather.map((w, i) => (
+          <CircleMarker
+            key={`w-${w.sector_code || i}`}
+            center={[w.lat, w.lon]}
+            radius={9}
+            pathOptions={{
+              color: '#ffffff',
+              weight: 2,
+              fillColor: weatherColor(w.rainfall_intensity_mm_h),
+              fillOpacity: 0.92,
+            }}
+          >
+            <Popup>
+              <strong>{w.district}</strong>
+              {w.sector_code ? ` (${w.sector_code})` : ''}<br />
+              {t('weather')}: {w.rainfall_intensity_mm_h?.toFixed(1)} mm/h<br />
+              {t('legend_lightning')}: {(w.lightning_probability * 100)?.toFixed(0)}%<br />
+              {t('legend_wind')}: {w.wind_speed_kmh?.toFixed(0)} km/h<br />
+              {t('legend_temp')}: {w.temperature_c?.toFixed(1)}°C
             </Popup>
           </CircleMarker>
         ))}
@@ -178,7 +217,20 @@ export default function RwandaMap({
           </Marker>
         ))}
       </MapContainer>
-      <MapLegend showRisk={showRisk} showStations={showStations} showWeather={showWeather} />
+
+      <MapLegend
+        showRisk={showRisk}
+        showStations={showStations}
+        showWeather={showWeather}
+        showClusters={clusters.length > 0}
+        t={t}
+      />
+
+      {showRisk && highRiskZones.length > 0 && (
+        <div className="map-high-risk-banner">
+          {t('high_risk_alert', { count: highRiskZones.length })}
+        </div>
+      )}
     </div>
   );
 }

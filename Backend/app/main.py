@@ -75,6 +75,7 @@ async def lifespan(app: FastAPI):
     if settings.seed_on_startup:
         async with async_session() as db:
             await ensure_schema_and_seed(db)
+            await db.commit()
 
     scheduler.add_job(scheduled_scraper, "interval", hours=settings.scraper_interval_hours, id="scraper")
     scheduler.add_job(scheduled_risk_refresh, "interval", hours=settings.risk_refresh_hours, id="risk")

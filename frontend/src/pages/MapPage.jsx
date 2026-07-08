@@ -11,10 +11,14 @@ export default function MapPage() {
   const [userLocation, setUserLocation] = useState(null);
 
   const load = useCallback(async () => {
-    const [s, r, c, w] = await Promise.all([
-      mapApi.stations(), mapApi.riskZones(), mapApi.clusters(), mapApi.weather(),
-    ]);
-    setData({ stations: s.data, riskZones: r.data, clusters: c.data, weather: w.data });
+    try {
+      const [s, r, c, w] = await Promise.all([
+        mapApi.stations(), mapApi.riskZones(), mapApi.clusters(), mapApi.weather(),
+      ]);
+      setData({ stations: s.data, riskZones: r.data, clusters: c.data, weather: w.data });
+    } catch (err) {
+      console.error('Map load failed:', err);
+    }
   }, []);
 
   useEffect(() => {

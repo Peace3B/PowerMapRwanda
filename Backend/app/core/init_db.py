@@ -49,7 +49,14 @@ _EXTRA_TABLES = (
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _SCHEMA_FILE = _REPO_ROOT / "database" / "init_local.sql"
-_WEATHER_CSV = _REPO_ROOT / "ml" / "artifacts" / "synthetic_weather.csv"
+
+
+def _resolve_weather_csv() -> Path | None:
+    for name in ("ML", "ml"):
+        candidate = _REPO_ROOT / name / "artifacts" / "synthetic_weather.csv"
+        if candidate.exists():
+            return candidate
+    return None
 
 RWANDA_DISTRICTS = [
     ("Gasabo", -1.95, 30.10, 1580, "urban"),
@@ -236,28 +243,8 @@ async def _seed(db: AsyncSession) -> None:
         )
     await db.commit()
 
-    if _WEATHER_CSV.exists() and sector_ids:
-        with open(_WEATHER_CSV, encoding="utf-8") as f:
-            for i, row in enumerate(csv.DictReader(f)):
-                if i >= 500:
-                    break
-                await db.execute(
-                    text("""
-                        INSERT INTO synthetic_weather (sector_id, timestamp, rainfall_intensity_mm_h,
-                            lightning_probability, wind_speed_kmh, temperature_c)
-                        VALUES (:sid, :ts, :rain, :light, :wind, :temp)
-                        ON CONFLICT (sector_id, timestamp) DO NOTHING
-                    """),
-                    {
-                        "sid": sector_ids[i % len(sector_ids)],
-                        "ts": datetime.fromisoformat(row["timestamp"]),
-                        "rain": float(row["rainfall_intensity_mm_h"]),
-                        "light": float(row["lightning_probability"]),
-                        "wind": float(row["wind_speed_kmh"]),
-                        "temp": float(row["temperature_c"]),
-                    },
-                )
-        await db.commit()
+    if sector_ids:
+        await _seed_sector_weather(db, sector_ids, now)
 
     demos = [
         ("Planned maintenance — Gasabo feeders", "Maintenance", ["Gasabo"], 6),
@@ -300,6 +287,82 @@ async def _seed(db: AsyncSession) -> None:
                 len(sector_ids), len(STATIONS))
 
 
+def _load_weather_samples() -> list[dict]:
+    csv_path = _resolve_weather_csv()
+    if not csv_path:
+        return []
+    samples: list[dict] = []
+    with open(csv_path, encoding="utf-8") as f:
+        for i, row in enumerate(csv.DictReader(f)):
+            if i >= 2000:
+                break
+            samples.append(row)
+    return samples
+
+
+async def _seed_sector_weather(db: AsyncSession, sector_ids: list[int], now: datetime) -> None:
+    """Insert a recent weather reading for every sector (map overlay coverage)."""
+    samples = _load_weather_samples()
+
+    for idx, sid in enumerate(sector_ids):
+        sample = samples[idx % len(samples)] if samples else None
+        if sample:
+            rain = float(sample["rainfall_intensity_mm_h"])
+            light = float(sample["lightning_probability"])
+            wind = float(sample["wind_speed_kmh"])
+            temp = float(sample["temperature_c"])
+        else:
+            rain = random.uniform(0.1, 5.5)
+            light = random.uniform(0.02, 0.35)
+            wind = random.uniform(4.0, 22.0)
+            temp = random.uniform(16.0, 26.0)
+
+        await db.execute(
+            text("""
+                INSERT INTO synthetic_weather (sector_id, timestamp, rainfall_intensity_mm_h,
+                    lightning_probability, wind_speed_kmh, temperature_c)
+                VALUES (:sid, :ts, :rain, :light, :wind, :temp)
+                ON CONFLICT (sector_id, timestamp) DO NOTHING
+            """),
+            {
+                "sid": sid,
+                "ts": now - timedelta(minutes=idx),
+                "rain": rain,
+                "light": light,
+                "wind": wind,
+                "temp": temp,
+            },
+        )
+    await db.commit()
+
+
+async def ensure_map_layers(db: AsyncSession) -> None:
+    """Backfill weather + risk scores so the map is populated on first load."""
+    sector_rows = (await db.execute(text("SELECT id FROM sectors ORDER BY id"))).fetchall()
+    if not sector_rows:
+        return
+
+    sector_ids = [r[0] for r in sector_rows]
+    covered = (await db.execute(
+        text("SELECT COUNT(DISTINCT sector_id) FROM synthetic_weather")
+    )).scalar() or 0
+
+    if covered < len(sector_ids):
+        logger.info("Weather overlay incomplete (%d/%d sectors) — seeding.", covered, len(sector_ids))
+        await _seed_sector_weather(db, sector_ids, datetime.now(timezone.utc))
+
+    risk_covered = (await db.execute(
+        text("SELECT COUNT(DISTINCT sector_id) FROM sector_risk_scores")
+    )).scalar() or 0
+
+    if risk_covered < len(sector_ids):
+        from app.services.risk_service import refresh_all_sector_risks
+
+        logger.info("Risk zones empty (%d/%d sectors) — computing HMM scores.", risk_covered, len(sector_ids))
+        await refresh_all_sector_risks(db)
+        await db.commit()
+
+
 async def ensure_schema_and_seed(db: AsyncSession) -> None:
     """Idempotently create schema + seed demo data on an empty database."""
     try:
@@ -311,6 +374,8 @@ async def ensure_schema_and_seed(db: AsyncSession) -> None:
         if count == 0:
             logger.info("No sectors found — seeding demo data.")
             await _seed(db)
+
+        await ensure_map_layers(db)
     except Exception:
         logger.exception("Database bootstrap failed")
         await db.rollback()
