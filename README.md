@@ -1,127 +1,128 @@
 # PowerMap Rwanda
 
-Citizen-powered outage reporting, trust validation, predictive risk mapping, and REG technician dashboard for Rwanda's national power grid.
+PowerMap Rwanda is a citizen-powered electricity outage reporting and operations
+platform for Rwanda. It combines a React PWA for citizens and REG technicians
+with a FastAPI backend, PostgreSQL/PostGIS data storage, trust validation,
+predictive risk scoring, outage clustering, gamification, and deployment support
+for Render and Vercel.
 
-## Architecture
+## What this repository contains
 
-```
-┌─────────────────┐     ┌──────────────────┐     ┌─────────────────┐
-│  React PWA      │────▶│  FastAPI Backend │────▶│  PostgreSQL     │
-│  (Citizen +     │ JWT │  Python 3.11     │     │  + PostGIS      │
-│   Technician)   │     │                  │     │                 │
-└─────────────────┘     │  ┌────────────┐  │     └─────────────────┘
-                        │  │ DBSCAN     │  │
-                        │  │ XGBoost    │  │     ┌─────────────────┐
-                        │  │ LSTM       │  │────▶│  Redis (OTP)    │
-                        │  │ Scraper    │  │     └─────────────────┘
-                        │  └────────────┘  │
-                        └──────────────────┘
-```
+- **Citizen PWA** for phone/OTP sign-in, GPS outage reports, offline report
+  queueing, public schedules, profile management, and points/badges.
+- **Technician dashboard** for outage map layers, reports/complaints, active
+  clusters, tickets, schedules, analytics, risk zones, and ML-backed ETA/cause
+  predictions.
+- **FastAPI backend** with JWT auth, encrypted phone storage, scheduled jobs,
+  REG schedule scraping, notification queueing, DBSCAN trust validation, and
+  risk refresh jobs.
+- **ML assets and scripts** for XGBoost risk classification, Gaussian HMM
+  no-REG detection, optional LSTM restoration prediction, synthetic weather
+  generation, and database seeding.
+- **Database schema and seed data** for users, sectors, stations, schedules,
+  reports, clusters, tickets, risk scores, historical outages, and weather.
+
+## Tech stack
 
 | Layer | Technology |
-|-------|------------|
-| Backend | **FastAPI** (Python) — REST API, JWT auth, schedulers |
-| Frontend | **React.js** + Vite — PWA with offline queue |
-| Database | **PostgreSQL 16** + **PostGIS** — geospatial data |
-| Maps | **Leaflet** + OpenStreetMap + heatmap layer |
-| ML | **XGBoost** (risk classifier) + **LSTM** (restoration ETA) |
-| Cache | **Redis** — OTP storage |
+| --- | --- |
+| Frontend | React 18, Vite, React Router, Leaflet, i18next, Workbox PWA |
+| Backend | FastAPI, Uvicorn, SQLAlchemy asyncio, Pydantic, APScheduler |
+| Database | PostgreSQL/PostGIS schema, asyncpg |
+| ML | XGBoost, scikit-learn, NumPy, joblib; optional TensorFlow/SHAP/pandas |
+| Auth | Phone OTP flow, JWT bearer tokens, encrypted PII |
+| Deployment | Render backend blueprint, Vercel frontend config, Dockerfiles |
 
-## Functional Requirements Coverage
+## Repository layout
 
-| ID | Feature | Implementation |
-|----|---------|----------------|
-| FR-01 | Phone + OTP login | `POST /api/v1/auth/request-otp`, `verify-otp` |
-| FR-02 | GPS outage reports | `POST /api/v1/reports` |
-| FR-03 | REG station map layer | `GET /api/v1/map/stations` |
-| FR-04 | REG schedule scraper | APScheduler daily job in `scraper_service.py` |
-| FR-05 | DBSCAN trust validation | `trust_service.py` — Verified/Unverified/Noise |
-| FR-06 | 6-hour risk scores | `risk_service.py` + XGBoost model |
-| FR-07 | Live heatmap | `GET /api/v1/map/heatmap` + Leaflet.heat |
-| FR-08 | Restoration ETA | LSTM model in `ml_service.py` |
-| FR-09 | Technician dashboard | `/technician` route + API |
-| FR-10 | Gamification | Points, badges, leaderboards |
-| FR-11 | SMS fallback | `notification_service.py` |
-| FR-12 | JWT REST API | All endpoints secured |
-
----
-
-## Step-by-Step Setup Guide
-
-### Prerequisites
-
-- [Docker Desktop](https://www.docker.com/products/docker-desktop/) (recommended)
-- OR: Python 3.11+, Node.js 20+, PostgreSQL 16 with PostGIS, Redis
-
-### Step 1: Clone and configure
-
-```bash
-cd "Final capstone"
-copy .env.example .env
+```text
+.
+├── Backend/                 # FastAPI app, API routes, services, models
+│   ├── app/
+│   │   ├── api/             # Auth, reports, map, schedules, technician APIs
+│   │   ├── core/            # Settings, database, security, bootstrap
+│   │   ├── models/          # SQLAlchemy entities
+│   │   ├── schemas/         # Pydantic request/response models
+│   │   └── services/        # Trust, risk, ML, SMS, scraper, notifications
+│   ├── Dockerfile
+│   ├── requirements.txt     # Lean runtime dependencies
+│   └── requirements-full.txt # Full local ML/development dependencies
+├── frontend/                # React/Vite PWA
+│   ├── src/
+│   │   ├── components/
+│   │   ├── hooks/
+│   │   ├── pages/
+│   │   └── services/
+│   ├── Dockerfile
+│   ├── package.json
+│   └── vercel.json
+├── ML/                      # Training scripts, notebooks, model artifacts
+│   ├── artifacts/
+│   ├── notebooks/
+│   └── scripts/
+├── data/                    # Historical outage and source data
+├── database/                # SQL schema files
+├── DEPLOYMENT.md            # Render + Vercel deployment guide
+├── docker-compose.yml       # Local service orchestration
+└── render.yaml              # Render backend + database blueprint
 ```
 
-### Step 2: Start all services with Docker
+## Prerequisites
+
+- Python 3.11+
+- Node.js 20+
+- PostgreSQL 16 with PostGIS for a full local database
+- Optional: Redis for OTP/rate-limit style local workflows
+- Optional: Docker/Docker Compose for containerized local services
+
+## Environment configuration
+
+Copy the sample environment file for the backend before running services
+locally:
 
 ```bash
-docker compose up -d --build
+cp .env.example Backend/.env
 ```
 
-This starts:
-- PostgreSQL + PostGIS on port **5432**
-- Redis on port **6379**
-- Backend API on port **8000**
-- Frontend on port **5173**
+The frontend works locally with its built-in `http://localhost:8000` default. If
+you want to override it, create `frontend/.env.local` and set `VITE_API_URL`.
 
-### Step 3: Train ML models
+Important variables:
 
-```bash
-cd ml/scripts
-pip install -r ../../backend/requirements.txt
-python generate_synthetic_weather.py
-python train_models.py
-```
+| Variable | Purpose |
+| --- | --- |
+| `DATABASE_URL` | Async PostgreSQL URL, for example `postgresql+asyncpg://powermap:powermap_secret@localhost:5432/powermap_rwanda` |
+| `REDIS_URL` | Redis URL used by OTP/cache integrations |
+| `JWT_SECRET` | Secret used to sign JWT access tokens |
+| `AES_ENCRYPTION_KEY` | 32-character key used for PII encryption |
+| `OTP_MOCK_MODE` | `true` returns mock OTPs for local/dev testing |
+| `TECHNICIAN_REGISTRATION_CODE` | Optional code for technician self-registration |
+| `CORS_ORIGINS` | Comma-separated local/custom frontend origins |
+| `SEED_ON_STARTUP` | Auto-create schema and seed demo data when the backend starts |
+| `VITE_API_URL` | Frontend API base URL, normally `http://localhost:8000` locally |
 
-Expected output (aligned with your trained model charts):
-- XGBoost macro F1 ≈ 0.65–0.75
-- LSTM R² ≈ 0.81, RMSE ≈ 1.14h
+## Local development
 
-### Step 4: Seed the database
-
-```bash
-python seed_database.py
-```
-
-This loads demo sectors, REG stations, weather data, and a technician account.
-
-### Step 5: Open the application
-
-| URL | Purpose |
-|-----|---------|
-| http://localhost:5173 | Citizen PWA |
-| http://localhost:8000/docs | Swagger API docs |
-| http://localhost:8000/health | Health check |
-
-### Step 6: Login
-
-**Citizen:** any phone number (e.g. `+250788123456`) → OTP shown in API response (mock mode)
-
-**Technician:** `+250788000001` → after OTP verify, access `/technician` dashboard
-
----
-
-## Manual Setup (without Docker)
-
-### Backend
+### 1. Backend
 
 ```bash
-cd backend
-python -m venv venv
-venv\Scripts\activate        # Windows
+cd Backend
+python -m venv .venv
+source .venv/bin/activate
 pip install -r requirements.txt
-uvicorn app.main:app --reload --port 8000
+uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
-### Frontend
+The backend exposes:
+
+- API docs: `http://localhost:8000/docs`
+- Health check: `http://localhost:8000/health`
+- Versioned API base: `http://localhost:8000/api/v1`
+
+With `SEED_ON_STARTUP=true`, startup creates the schema and seed data when the
+configured database is empty.
+
+### 2. Frontend
 
 ```bash
 cd frontend
@@ -129,29 +130,89 @@ npm install
 npm run dev
 ```
 
-### Database
+Open `http://localhost:5173`.
 
-Run `database/init.sql` against your PostgreSQL instance, then seed with `ml/scripts/seed_database.py`.
+### 3. Database
 
----
+For a manual local database, create a PostgreSQL database and apply the schema
+with a standard PostgreSQL connection URL:
 
-## API Endpoints
+```bash
+psql "postgresql://powermap:powermap_secret@localhost:5432/powermap_rwanda" -f database/init.sql
+```
+
+The backend `DATABASE_URL` should still use the async SQLAlchemy form shown in
+`Backend/.env`.
+
+The backend can also bootstrap and seed the database automatically through
+`Backend/app/core/init_db.py` when `SEED_ON_STARTUP=true`.
+
+### 4. Optional ML/data setup
+
+Install the full dependency set when training models locally:
+
+```bash
+cd Backend
+source .venv/bin/activate
+pip install -r requirements-full.txt
+```
+
+Generate weather data and train bundled models:
+
+```bash
+python ../ML/scripts/generate_synthetic_weather.py
+python ../ML/scripts/train_models.py
+python ../ML/scripts/train_hmm_model.py
+```
+
+Artifacts are written under `ML/artifacts/` and consumed by backend ML services.
+
+## Demo login flow
+
+When `OTP_MOCK_MODE=true`, use any Rwanda-format phone number for citizen login,
+for example:
+
+```text
++250788123456
+```
+
+The seeded technician account is:
+
+```text
++250788000001
+```
+
+After OTP verification, technicians can access `/technician`. Citizens are routed
+to the report workflow.
+
+## Main API endpoints
+
+All protected endpoints expect:
+
+```http
+Authorization: Bearer <jwt>
+```
 
 ### Authentication
-```
-POST /api/v1/auth/request-otp    { "phone": "+250788123456" }
-POST /api/v1/auth/verify-otp     { "phone": "...", "otp": "123456" }
+
+```http
+POST /api/v1/auth/request-otp
+GET  /api/v1/auth/check-phone?phone=+250788123456
+GET  /api/v1/auth/resolve-location?latitude=-1.95&longitude=30.06
+POST /api/v1/auth/verify-otp
 ```
 
 ### Reports
-```
-POST /api/v1/reports             { "latitude": -1.95, "longitude": 30.06, "description": "..." }
-POST /api/v1/reports/batch       [ ... offline queued reports ... ]
+
+```http
+POST /api/v1/reports
+POST /api/v1/reports/batch
 GET  /api/v1/reports
 ```
 
-### Map
-```
+### Map layers
+
+```http
 GET /api/v1/map/stations
 GET /api/v1/map/heatmap
 GET /api/v1/map/risk-zones
@@ -159,82 +220,89 @@ GET /api/v1/map/clusters
 GET /api/v1/map/weather-overlay
 ```
 
-### Technician
-```
-GET  /api/v1/technician/tickets
-POST /api/v1/technician/tickets/{id}/acknowledge
-POST /api/v1/technician/tickets/{id}/close
-POST /api/v1/technician/clusters/{id}/predict-eta
-GET  /api/v1/technician/analytics
-```
+### Schedules and engagement
 
-### Engagement
-```
-GET  /api/v1/engagement/profile
-GET  /api/v1/engagement/leaderboard
-POST /api/v1/engagement/push-token
+```http
+GET   /api/v1/schedules
+GET   /api/v1/engagement/profile
+PATCH /api/v1/engagement/profile
+GET   /api/v1/engagement/leaderboard
+GET   /api/v1/engagement/district-leaderboard
+POST  /api/v1/engagement/push-token
+POST  /api/v1/engagement/language
 ```
 
----
+### Technician operations
 
-## ML Models (from your training charts)
-
-Your trained models show:
-
-| Model | Metric | Value |
-|-------|--------|-------|
-| LSTM Restoration | R² | 0.815 |
-| LSTM Restoration | RMSE | 1.14 hours |
-| Classification | Macro F1 | 0.687 |
-| Top features | StartHour | 0.380 importance |
-| Top features | Reason Category | 0.213 importance |
-
-The `ml/scripts/train_models.py` reproduces these baselines. Artifacts are saved to `ml/artifacts/`:
-- `xgboost_risk_model.json`
-- `lstm_restoration_model.keras`
-- `xgboost_metrics.json`
-- `lstm_metrics.json`
-
----
-
-## Project Structure
-
-```
-Final capstone/
-├── backend/                 # FastAPI Python backend
-│   ├── app/
-│   │   ├── api/             # REST route handlers
-│   │   ├── core/            # Config, security, database
-│   │   ├── models/          # SQLAlchemy ORM entities
-│   │   ├── schemas/         # Pydantic request/response models
-│   │   └── services/        # Business logic (DBSCAN, ML, scraper)
-│   └── requirements.txt
-├── frontend/                # React PWA
-│   └── src/
-│       ├── pages/           # Login, Map, Report, Technician
-│       ├── components/      # RwandaMap (Leaflet)
-│       └── services/        # API client
-├── ml/
-│   ├── scripts/             # Training & data generation
-│   └── artifacts/           # Saved models
-├── database/
-│   └── init.sql             # PostGIS schema
-├── data/                    # CSV datasets
-└── docker-compose.yml
+```http
+GET   /api/v1/technician/overview
+GET   /api/v1/technician/tickets
+POST  /api/v1/technician/tickets/{ticket_id}/acknowledge
+POST  /api/v1/technician/tickets/{ticket_id}/close
+GET   /api/v1/technician/clusters
+POST  /api/v1/technician/clusters/{cluster_id}/predict-eta
+GET   /api/v1/technician/schedules
+POST  /api/v1/technician/schedules
+GET   /api/v1/technician/complaints
+PATCH /api/v1/technician/complaints/{report_id}/status
+GET   /api/v1/technician/analytics
+GET   /api/v1/technician/ml-status
 ```
 
----
+## Frontend routes
 
-## Development Roadmap
+| Route | Purpose |
+| --- | --- |
+| `/welcome` | Entry screen |
+| `/auth/:role/:mode` | Citizen/technician auth and account flow |
+| `/` | Technician map home, or citizen redirect to report |
+| `/report` | Citizen outage reporting |
+| `/profile` | User profile |
+| `/schedules` | REG schedule view |
+| `/leaderboard` | Technician-protected leaderboard |
+| `/technician` | Technician dashboard |
 
-1. **Phase 1 (Current):** Core API, PWA, map layers, ML inference, technician dashboard
-2. **Phase 2:** Import real REG historical CSV, full 416-sector GeoJSON boundaries
-3. **Phase 3:** Twilio SMS integration, push notifications (Firebase)
-4. **Phase 4:** Production deployment, monthly model retraining pipeline
+## Deployment
 
+See [`DEPLOYMENT.md`](DEPLOYMENT.md) for the detailed Render + Vercel workflow.
 
----
+Short version:
+
+1. Deploy the backend and PostgreSQL database with `render.yaml`.
+   - Render root directory is `Backend`.
+   - Health check path is `/health`.
+   - `SEED_ON_STARTUP=true` creates a usable demo database on first boot.
+2. Deploy the frontend on Vercel with root directory `frontend`.
+3. Set `VITE_API_URL` in Vercel to the Render backend URL.
+
+The backend allows `https://*.vercel.app` origins automatically and accepts
+extra origins through `CORS_ORIGINS`.
+
+## Data and models
+
+Bundled data and artifacts include:
+
+- `data/historical_outages.csv`
+- `data/rwanda_power_interruptions.xlsx`
+- `ML/artifacts/xgboost_risk_model.json`
+- `ML/artifacts/xgboost_metrics.json`
+- `ML/artifacts/hmm_params.json`
+- `ML/artifacts/hmm_metadata.json`
+- `ML/artifacts/hmm_scaler.pkl`
+- `ML/artifacts/weather_data.csv`
+
+Some generated artifacts, such as full TensorFlow LSTM outputs or synthetic
+weather CSVs, may be created locally by the scripts instead of committed.
+
+## Notes
+
+- `Backend/requirements.txt` is intentionally lean for free cloud runtimes.
+  Use `Backend/requirements-full.txt` for heavier local ML workflows.
+- Keep real secrets out of git. Use `.env` locally and provider-managed
+  environment variables in Render/Vercel.
+- `DEPLOYMENT.md` contains production-hardening notes for real SMS OTP,
+  secrets, model artifacts, and always-on backend hosting.
 
 ## License
 
-Academic capstone project — PowerMap Rwanda.
+Academic capstone project: PowerMap Rwanda.
