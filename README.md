@@ -2,7 +2,7 @@
 
 An outage-pressure estimation framework for Rwanda's electricity grid, combining real REG interruption notices, real historical weather, and a simulated citizen-report signal in a Hidden Markov Model (HMM).
 
-**Demo video:** 
+**Demo video:** https://docs.google.com/document/d/1eaJfAeg9M2cgZyyUK8T0isXtH84rlqGTHH1LQBo2mrc/edit?tab=t.0
 
 > **Status:** ML pipeline implemented and evaluated. Backend, frontend, and database scaffolding are in place for the next phase (citizen reporting + REG dashboard).
 
