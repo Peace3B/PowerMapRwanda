@@ -11,14 +11,14 @@ for Render and Vercel.
 - **Citizen PWA** for phone/OTP sign-in, GPS outage reports, offline report
   queueing, public schedules, profile management, and points/badges.
 - **Technician dashboard** for outage map layers, reports/complaints, active
-  clusters, tickets, schedules, analytics, risk zones, and ML-backed ETA/cause
+  clusters, tickets, schedules, analytics, risk zones, and HMM-backed ETA/cause
   predictions.
 - **FastAPI backend** with JWT auth, encrypted phone storage, scheduled jobs,
   REG schedule scraping, notification queueing, DBSCAN trust validation, and
   risk refresh jobs.
-- **ML assets and scripts** for XGBoost risk classification, Gaussian HMM
-  no-REG detection, optional LSTM restoration prediction, synthetic weather
-  generation, and database seeding.
+- **ML assets and scripts** for Gaussian HMM no-REG outage-pressure inference,
+  hidden-state risk scoring, restoration estimates, synthetic weather support,
+  and database seeding.
 - **Database schema and seed data** for users, sectors, stations, schedules,
   reports, clusters, tickets, risk scores, historical outages, and weather.
 
@@ -29,7 +29,7 @@ for Render and Vercel.
 | Frontend | React 18, Vite, React Router, Leaflet, i18next, Workbox PWA |
 | Backend | FastAPI, Uvicorn, SQLAlchemy asyncio, Pydantic, APScheduler |
 | Database | PostgreSQL/PostGIS schema, asyncpg |
-| ML | XGBoost, scikit-learn, NumPy, joblib; optional TensorFlow/SHAP/pandas |
+| ML | Gaussian HMM, NumPy, scikit-learn, joblib; optional pandas for training scripts |
 | Auth | Phone OTP flow, JWT bearer tokens, encrypted PII |
 | Deployment | Render backend blueprint, Vercel frontend config, Dockerfiles |
 
@@ -157,14 +157,16 @@ source .venv/bin/activate
 pip install -r requirements-full.txt
 ```
 
-Generate weather data and train bundled models:
+Generate weather data and train the HMM model:
 
 ```bash
 python ../ML/scripts/generate_synthetic_weather.py
-python ../ML/scripts/train_models.py
 python ../ML/scripts/train_hmm_model.py
 ```
 
+The runtime ML path is the HMM no-REG model. It infers hidden outage-pressure
+states and maps them to risk level, restoration hours, likely cause, and
+confidence. If HMM artifacts are missing, the backend falls back to heuristics.
 Artifacts are written under `ML/artifacts/` and consumed by backend ML services.
 
 ## Demo login flow
@@ -280,19 +282,18 @@ extra origins through `CORS_ORIGINS`.
 
 ## Data and models
 
-Bundled data and artifacts include:
+Bundled HMM data and artifacts include:
 
 - `data/historical_outages.csv`
 - `data/rwanda_power_interruptions.xlsx`
-- `ML/artifacts/xgboost_risk_model.json`
-- `ML/artifacts/xgboost_metrics.json`
 - `ML/artifacts/hmm_params.json`
 - `ML/artifacts/hmm_metadata.json`
 - `ML/artifacts/hmm_scaler.pkl`
 - `ML/artifacts/weather_data.csv`
 
-Some generated artifacts, such as full TensorFlow LSTM outputs or synthetic
-weather CSVs, may be created locally by the scripts instead of committed.
+Some generated artifacts, such as synthetic weather CSVs, may be created locally
+by the scripts instead of committed. The current runtime ML model is the HMM
+no-REG model.
 
 ## Notes
 
