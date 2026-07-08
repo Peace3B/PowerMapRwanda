@@ -1,0 +1,38 @@
+{
+  "model_type": "gaussian_hmm_no_reg",
+  "n_states": 4,
+  "features": [
+    "temperature_2m_mean",
+    "temperature_2m_max",
+    "temperature_2m_min",
+    "precipitation_sum",
+    "rain_sum",
+    "wind_speed_10m_max",
+    "wind_gusts_10m_max",
+    "weather_code",
+    "weather_pressure_score",
+    "sim_report_count",
+    "sim_cluster_count",
+    "sim_max_cluster_size",
+    "sim_report_density_6h",
+    "month_sin",
+    "month_cos",
+    "dow_sin",
+    "dow_cos",
+    "is_weekend"
+  ],
+  "state_reg_rates": {
+    "1": 0.53125,
+    "2": 0.46875
+  },
+  "global_reg_rate": 0.4756944444444444,
+  "score_threshold": 0.46875,
+  "train_f1": 0.6447058823529411,
+  "state_duration_hours": {
+    "1": 3.3675219354845525,
+    "2": 3.0968503342163656
+  },
+  "split_date": "2022-02-02",
+  "train_rows": 288,
+  "test_rows": 12
+}
