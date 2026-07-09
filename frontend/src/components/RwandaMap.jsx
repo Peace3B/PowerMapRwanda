@@ -4,7 +4,7 @@ import { MapContainer, TileLayer, CircleMarker, Popup, Marker, Polygon } from 'r
 import L from 'leaflet';
 import { maskPositions, rwandaRings, rwandaBounds } from './rwandaBoundary';
 
-const RISK_COLORS = { low: '#2e7d32', medium: '#fbc02d', high: '#e53935', critical: '#b71c1c' };
+const RISK_COLORS = { low: '#2e7d32', medium: '#fbc02d', high: '#e53935', critical: '#c62828' };
 const STATION_COLORS = { generation: '#1565c0', transmission: '#7b1fa2', distribution: '#2e7d32' };
 
 const PAD = 0.15;
@@ -29,9 +29,29 @@ function weatherColor(rainfall) {
 }
 
 function riskRadius(level) {
-  if (level === 'high' || level === 'critical') return 22;
-  if (level === 'medium') return 16;
+  const l = String(level || '').toLowerCase();
+  if (l === 'high' || l === 'critical') return 24;
+  if (l === 'medium') return 16;
   return 12;
+}
+
+function normalizeRiskLevel(level) {
+  return String(level || 'low').toLowerCase();
+}
+
+function riskFillColor(zone) {
+  const level = normalizeRiskLevel(zone.risk_level);
+  if (RISK_COLORS[level]) return RISK_COLORS[level];
+  const score = Number(zone.risk_score) || 0;
+  if (score >= 0.55) return RISK_COLORS.high;
+  if (score >= 0.40) return RISK_COLORS.medium;
+  return RISK_COLORS.low;
+}
+
+function isHighRisk(zone) {
+  const level = normalizeRiskLevel(zone.risk_level);
+  if (level === 'high' || level === 'critical') return true;
+  return (Number(zone.risk_score) || 0) >= 0.55;
 }
 
 const userIcon = L.divIcon({
@@ -61,7 +81,7 @@ function MapLegend({ showRisk, showStations, showWeather, showClusters, t }) {
           <strong>{t('legend_risk_zones')}</strong>
           <LegendSwatch color={RISK_COLORS.low} label={t('legend_low_risk')} />
           <LegendSwatch color={RISK_COLORS.medium} label={t('legend_medium_risk')} />
-          <LegendSwatch color={RISK_COLORS.high} label={t('legend_high_risk')} ring />
+          <LegendSwatch color={RISK_COLORS.high} label={t('legend_high_risk')} />
         </div>
       )}
       {showWeather && (
@@ -99,7 +119,7 @@ export default function RwandaMap({
 }) {
   const { t } = useTranslation();
   const mapRef = useRef(null);
-  const highRiskZones = riskZones.filter((z) => z.risk_level === 'high' || z.risk_level === 'critical');
+  const highRiskZones = riskZones.filter(isHighRisk);
 
   return (
     <div style={{ position: 'relative', height: '100%' }}>
@@ -139,36 +159,41 @@ export default function RwandaMap({
           <CircleMarker
             key={`hi-${z.sector_id}`}
             center={[z.latitude, z.longitude]}
-            radius={30}
+            radius={32}
             pathOptions={{
-              color: '#b71c1c',
-              weight: 2,
+              color: '#c62828',
+              weight: 3,
               fillColor: RISK_COLORS.high,
-              fillOpacity: 0.18,
-              dashArray: '6 4',
+              fillOpacity: 0.25,
+              dashArray: '5 4',
             }}
           />
         ))}
 
-        {showRisk && riskZones.map((z) => (
+        {showRisk && riskZones.map((z) => {
+          const level = normalizeRiskLevel(z.risk_level);
+          const high = isHighRisk(z);
+          const fill = riskFillColor(z);
+          return (
           <CircleMarker
             key={z.sector_id}
             center={[z.latitude, z.longitude]}
-            radius={riskRadius(z.risk_level)}
+            radius={riskRadius(level)}
             pathOptions={{
-              color: z.risk_level === 'high' || z.risk_level === 'critical' ? '#b71c1c' : '#ffffff',
-              weight: z.risk_level === 'high' || z.risk_level === 'critical' ? 3 : 2,
-              fillColor: RISK_COLORS[z.risk_level] || '#999',
-              fillOpacity: z.risk_level === 'high' || z.risk_level === 'critical' ? 0.72 : 0.55,
+              color: high ? '#b71c1c' : '#ffffff',
+              weight: high ? 3 : 2,
+              fillColor: fill,
+              fillOpacity: high ? 0.88 : 0.6,
             }}
           >
             <Popup>
               <strong>{z.sector_name}</strong> ({z.district})<br />
-              {t('risk')}: <span className={`risk-${z.risk_level}`}>{z.risk_level}</span>
+              {t('risk')}: <span className={`risk-${level}`}>{level}</span>
               {z.risk_score != null && ` — ${(z.risk_score * 100).toFixed(0)}%`}
             </Popup>
           </CircleMarker>
-        ))}
+          );
+        })}
 
         {clusters.map((c) => (
           <CircleMarker

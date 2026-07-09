@@ -109,14 +109,6 @@ async def compute_sector_features(db: AsyncSession, sector_id: int) -> dict:
     }
 
 
-def _tier_from_severity(severity: float, low_cut: float, high_cut: float) -> str:
-    """Map a continuous severity to low/medium/high using relative cut points."""
-    if severity >= high_cut:
-        return "high"
-    if severity >= low_cut:
-        return "medium"
-    return "low"
-
 
 async def refresh_all_sector_risks(db: AsyncSession) -> int:
     from app.services.ml_service import models_loaded
@@ -140,26 +132,27 @@ async def refresh_all_sector_risks(db: AsyncSession) -> int:
     if not computed:
         return 0
 
-    # Spread sectors across the three tiers by relative severity (terciles), so the
-    # map always shows a meaningful green/yellow/red distribution instead of one
-    # flat colour. Absolute high severity still pushes a sector to "high".
-    severities = sorted(c["severity"] for c in computed)
-    n = len(severities)
-    low_cut = severities[int(n / 3)]
-    high_cut = severities[int(2 * n / 3)]
-    # Guard against degenerate cuts when many sectors share the same severity.
-    if high_cut <= low_cut:
-        high_cut = low_cut + 1e-6
+    # Spread sectors across low / medium / high by rank so the map always shows
+    # green, yellow, and red zones even when HMM scores cluster tightly.
+    computed.sort(key=lambda c: c["severity"])
+    n = len(computed)
+    low_end = max(1, n // 3)
+    high_start = max(low_end + 1, (2 * n) // 3)
 
     model_version = "hmm_no_reg_v1" if models_loaded().get("hmm_no_reg") else "heuristic_v1"
 
     # Pass 2: persist each sector's tier + score.
-    for c in computed:
+    for rank, c in enumerate(computed):
         severity = c["severity"]
         features = c["features"]
-        risk_label = _tier_from_severity(severity, low_cut, high_cut)
-        # Absolute override: a genuinely high heuristic signal is always high risk.
-        if severity >= 0.66:
+        if rank >= high_start:
+            risk_label = "high"
+        elif rank >= low_end:
+            risk_label = "medium"
+        else:
+            risk_label = "low"
+        # Absolute override: strong live signals always surface as high risk.
+        if severity >= 0.66 or features.get("report_count_6h", 0) >= 5:
             risk_label = "high"
         await db.execute(
             text("""
