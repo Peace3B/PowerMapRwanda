@@ -19,3 +19,8 @@ env/
 .env
 backend/.env
 Backend/.env
+
+# Large extracted evaluation tables (rebuild from ML/powermap_final_review_outputs.zip)
+data/powermap_observation_table.csv
+data/openmeteo_rwanda_district_daily_weather.csv
+ML/review_outputs/

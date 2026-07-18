@@ -101,10 +101,15 @@ def predict_cause(features: dict, district: str = "Gasabo", duration: float = 3.
 def models_loaded() -> dict:
     status = hmm_status()
     if status["hmm_no_reg"]:
+        meta = status.get("metadata") or {}
         return {
             "hmm_no_reg": True,
             "model_family": "hmm_no_reg_v1",
-            "n_states": status.get("metadata", {}).get("n_states"),
+            "n_states": meta.get("n_states"),
+            "evaluation_rows": meta.get("evaluation_rows"),
+            "matches_final_evaluation": bool(meta.get("matches_final_evaluation_table")),
+            "test_f1": (meta.get("test_metrics") or {}).get("f1"),
+            "source": meta.get("source"),
             "artifacts_path": status["artifacts_path"],
             "files": status["files"],
         }

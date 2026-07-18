@@ -1,38 +1,57 @@
 """
-Train the No-REG Gaussian HMM from the capstone methodology notebook.
+Train the No-REG Gaussian HMM from the final capstone evaluation dataset.
+
+Uses data/powermap_observation_table.csv from the supervisor's final review
+package (51,630 district-day rows) when available — the same table used for
+the evaluated No-REG HMM metrics.
 
 Produces artifacts consumed by Backend/app/services/hmm_service.py:
-  - hmm_no_reg_model.pkl
+  - hmm_params.json      (portable params; preferred at runtime)
   - hmm_scaler.pkl
   - hmm_metadata.json
-
-If data/rwanda_power_interruptions.xlsx is present, the full notebook pipeline is used.
-Otherwise a district-day table is built from data/historical_outages.csv.
+  - hmm_eval_metrics.json
+  - hmm_no_reg_model.pkl (optional, if hmmlearn is installed)
 """
 from __future__ import annotations
 
 import json
 import math
+import sys
 from pathlib import Path
 
 import joblib
 import numpy as np
 import pandas as pd
-from sklearn.metrics import f1_score
+from sklearn.metrics import (
+    accuracy_score,
+    balanced_accuracy_score,
+    confusion_matrix,
+    f1_score,
+    precision_score,
+    recall_score,
+)
 from sklearn.preprocessing import StandardScaler
 
 ROOT = Path(__file__).resolve().parents[2]
-import sys
-
-sys.path.insert(0, str(ROOT / "Backend"))
-from app.services.hmm_numpy import GaussianHmmModel
 DATA = ROOT / "data"
 ARTIFACTS = ROOT / "ML" / "artifacts"
 ARTIFACTS.mkdir(parents=True, exist_ok=True)
 
+sys.path.insert(0, str(ROOT / "Backend"))
+
+try:
+    from hmmlearn.hmm import GaussianHMM as _HmmImpl
+
+    USING_HMMLEARN = True
+except ImportError:
+    from app.services.hmm_numpy import GaussianHmmModel as _HmmImpl
+
+    USING_HMMLEARN = False
+
 RANDOM_SEED = 42
 N_HMM_STATES = 4
 TEST_START_FRACTION = 0.80
+EXPECTED_EVAL_ROWS = 51630
 
 NO_REG_FEATURES = [
     "temperature_2m_mean",
@@ -53,14 +72,6 @@ NO_REG_FEATURES = [
     "dow_sin",
     "dow_cos",
     "is_weekend",
-]
-
-RWANDA_DISTRICTS = [
-    "Bugesera", "Burera", "Gakenke", "Gasabo", "Gatsibo", "Gicumbi", "Gisagara",
-    "Huye", "Kamonyi", "Karongi", "Kayonza", "Kicukiro", "Kirehe", "Muhanga",
-    "Musanze", "Ngoma", "Ngororero", "Nyabihu", "Nyagatare", "Nyamagabe",
-    "Nyamasheke", "Nyanza", "Nyarugenge", "Nyaruguru", "Rubavu", "Ruhango",
-    "Rulindo", "Rusizi", "Rutsiro", "Rwamagana",
 ]
 
 
@@ -92,17 +103,38 @@ def optimize_threshold(y_true, scores, metric="f1") -> tuple[float, float]:
     return best_t, best_score
 
 
+def classification_metrics(name: str, y_true, y_pred) -> dict:
+    y_true = np.asarray(y_true).astype(int)
+    y_pred = np.asarray(y_pred).astype(int)
+    tn, fp, fn, tp = confusion_matrix(y_true, y_pred, labels=[0, 1]).ravel()
+    return {
+        "model": name,
+        "accuracy": float(accuracy_score(y_true, y_pred)),
+        "balanced_accuracy": float(balanced_accuracy_score(y_true, y_pred)),
+        "precision": float(precision_score(y_true, y_pred, zero_division=0)),
+        "recall": float(recall_score(y_true, y_pred, zero_division=0)),
+        "f1": float(f1_score(y_true, y_pred, zero_division=0)),
+        "false_alarm_rate": float(fp / (fp + tn)) if (fp + tn) > 0 else None,
+        "miss_rate": float(fn / (fn + tp)) if (fn + tp) > 0 else None,
+        "tn": int(tn),
+        "fp": int(fp),
+        "fn": int(fn),
+        "tp": int(tp),
+    }
+
+
 def train_hmm_model(train_df: pd.DataFrame, features: list[str]):
     X_train, lengths_train, train_ordered, scaler = prepare_sequence_matrix(
         train_df, features, scaler=None, fit_scaler=True
     )
-    model = GaussianHmmModel(
+    kwargs = dict(
         n_components=N_HMM_STATES,
         covariance_type="diag",
         n_iter=300,
         random_state=RANDOM_SEED,
         min_covar=1e-3,
     )
+    model = _HmmImpl(**kwargs)
     model.fit(X_train, lengths_train)
     train_states = model.predict(X_train, lengths_train)
     train_ordered = train_ordered.copy()
@@ -143,7 +175,7 @@ def _weather_pressure(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def build_obs_from_historical_csv() -> pd.DataFrame:
-    """Build a district-day observation table from bundled historical_outages.csv."""
+    """Fallback when the final evaluation observation table is missing."""
     csv_path = DATA / "historical_outages.csv"
     if not csv_path.exists():
         raise FileNotFoundError(f"Missing training data: {csv_path}")
@@ -196,29 +228,19 @@ def build_obs_from_historical_csv() -> pd.DataFrame:
     return obs
 
 
-def build_obs_from_excel() -> pd.DataFrame:
-    """Use notebook observation export if the user placed it under data/."""
-    obs_path = DATA / "powermap_observation_table.csv"
-    if obs_path.exists():
-        obs = pd.read_csv(obs_path)
-        obs["date"] = pd.to_datetime(obs["date"], errors="coerce")
-        return obs
-    raise FileNotFoundError(
-        "Place rwanda_power_interruptions.xlsx in data/ and run the notebook, "
-        "or export data/powermap_observation_table.csv"
-    )
-
-
 def load_observation_table() -> pd.DataFrame:
-    xlsx = DATA / "rwanda_power_interruptions.xlsx"
     obs_csv = DATA / "powermap_observation_table.csv"
     if obs_csv.exists():
-        return build_obs_from_excel()
-    if xlsx.exists():
-        raise FileNotFoundError(
-            "Excel found but observation CSV missing. Run the HMM notebook to produce "
-            "data/powermap_observation_table.csv, or delete the xlsx to use historical_outages.csv"
-        )
+        obs = pd.read_csv(obs_csv)
+        obs["date"] = pd.to_datetime(obs["date"], errors="coerce")
+        print(f"[OK] Loaded final evaluation observation table: {obs.shape}")
+        if len(obs) != EXPECTED_EVAL_ROWS:
+            print(
+                f"[WARN] Expected {EXPECTED_EVAL_ROWS} rows (final review package), "
+                f"got {len(obs)}. Training will continue with available rows."
+            )
+        return obs
+    print("[WARN] Final observation table missing — falling back to historical_outages.csv")
     return build_obs_from_historical_csv()
 
 
@@ -232,8 +254,23 @@ def state_duration_map(train_states: pd.DataFrame) -> dict[int, float]:
     )
 
 
+def model_to_params(model) -> dict:
+    if hasattr(model, "to_dict"):
+        return model.to_dict()
+    return {
+        "n_components": int(model.n_components),
+        "covariance_type": "diag",
+        "startprob": model.startprob_.tolist(),
+        "transmat": model.transmat_.tolist(),
+        "means": model.means_.tolist(),
+        "covars": np.asarray(model.covars_).tolist(),
+    }
+
+
 def main():
     np.random.seed(RANDOM_SEED)
+    print(f"[OK] HMM backend: {'hmmlearn' if USING_HMMLEARN else 'numpy-portable'}")
+
     obs_df = load_observation_table()
     for col in NO_REG_FEATURES:
         if col not in obs_df.columns:
@@ -244,7 +281,7 @@ def main():
         obs_df["reg_notice"] = 0
 
     obs_df = obs_df.sort_values(["date", "district"]).reset_index(drop=True)
-    all_dates = sorted(obs_df["date"].unique())
+    all_dates = sorted(obs_df["date"].dropna().unique())
     split_index = max(1, int(len(all_dates) * TEST_START_FRACTION))
     split_date = pd.Timestamp(all_dates[split_index])
     train_mask = obs_df["date"] < split_date
@@ -252,6 +289,7 @@ def main():
 
     train_df = obs_df.loc[train_mask].copy()
     test_df = obs_df.loc[test_mask].copy()
+    print(f"[OK] Split date={split_date.date()} train={len(train_df)} test={len(test_df)}")
 
     model, scaler, train_states = train_hmm_model(train_df, NO_REG_FEATURES)
     test_states = predict_hmm_states(model, scaler, test_df, NO_REG_FEATURES)
@@ -264,30 +302,57 @@ def main():
     test_states["hmm_no_reg_score"] = test_states["hmm_state"].map(state_reg_rates).fillna(global_rate)
 
     threshold, train_f1 = optimize_threshold(train_states["reg_notice"], train_states["hmm_no_reg_score"])
+    train_states["hmm_no_reg_pred"] = (train_states["hmm_no_reg_score"] >= threshold).astype(int)
+    test_states["hmm_no_reg_pred"] = (test_states["hmm_no_reg_score"] >= threshold).astype(int)
 
+    test_metrics = classification_metrics(
+        "No-REG HMM",
+        test_states["reg_notice"],
+        test_states["hmm_no_reg_pred"],
+    )
     state_durations = {int(k): float(v) for k, v in state_duration_map(train_states).items()}
 
-    joblib.dump(scaler, ARTIFACTS / "hmm_scaler.pkl")
-
-    params = model.to_dict()
+    params = model_to_params(model)
     (ARTIFACTS / "hmm_params.json").write_text(json.dumps(params, indent=2), encoding="utf-8")
+    joblib.dump(scaler, ARTIFACTS / "hmm_scaler.pkl")
+    if USING_HMMLEARN:
+        joblib.dump(model, ARTIFACTS / "hmm_no_reg_model.pkl")
 
     metadata = {
         "model_type": "gaussian_hmm_no_reg",
+        "model_family": "hmm_no_reg_v1",
+        "source": "final_capstone_evaluation",
+        "evaluation_rows": int(len(obs_df)),
+        "expected_evaluation_rows": EXPECTED_EVAL_ROWS,
+        "matches_final_evaluation_table": int(len(obs_df)) == EXPECTED_EVAL_ROWS,
         "n_states": N_HMM_STATES,
         "features": NO_REG_FEATURES,
-        "state_reg_rates": state_reg_rates,
+        "state_reg_rates": {str(k): v for k, v in state_reg_rates.items()},
         "global_reg_rate": global_rate,
         "score_threshold": threshold,
-        "train_f1": train_f1,
-        "state_duration_hours": state_durations,
+        "train_f1": float(train_f1),
+        "test_metrics": test_metrics,
+        "state_duration_hours": {str(k): v for k, v in state_durations.items()},
         "split_date": str(split_date.date()),
         "train_rows": int(len(train_df)),
         "test_rows": int(len(test_df)),
+        "hmm_backend": "hmmlearn" if USING_HMMLEARN else "numpy_portable",
+        "artifact_files": [
+            "hmm_params.json",
+            "hmm_scaler.pkl",
+            "hmm_metadata.json",
+            "hmm_eval_metrics.json",
+        ],
     }
     (ARTIFACTS / "hmm_metadata.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+    (ARTIFACTS / "hmm_eval_metrics.json").write_text(
+        json.dumps({"no_reg_hmm_test": test_metrics, "train_f1": float(train_f1), "threshold": threshold}, indent=2),
+        encoding="utf-8",
+    )
 
-    print(f"[OK] HMM trained — states={N_HMM_STATES}, threshold={threshold:.4f}, train F1={train_f1:.4f}")
+    print(f"[OK] HMM trained — states={N_HMM_STATES}, threshold={threshold:.6f}, train F1={train_f1:.4f}")
+    print(f"[OK] Test metrics: F1={test_metrics['f1']:.4f} recall={test_metrics['recall']:.4f} "
+          f"bal_acc={test_metrics['balanced_accuracy']:.4f}")
     print(f"[OK] Artifacts saved to {ARTIFACTS}")
     print("State REG notice rates:", state_reg_rates)
 
